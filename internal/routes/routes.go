@@ -40,5 +40,21 @@ func RegisterRoutes(r *gin.Engine) {
 		protected.PUT("/profile", handlers.UpdateProfile)
 		protected.GET("/profile/me", handlers.GetMyProfile)
 		protected.GET("/profile/:id", handlers.GetProfileByID)
+		conns := protected.Group("/connections")
+		{
+			conns.GET("", handlers.ListConnections)
+			conns.GET("/:userId", handlers.GetConnectionStatus)
+			// Sending requests is the spammable action, so it alone is rate limited.
+			conns.POST("/:userId",
+				middleware.RateLimit("connect", 20, time.Minute),
+				handlers.SendRequest,
+			)
+			conns.POST("/:userId/accept", handlers.AcceptRequest)
+			conns.POST("/:userId/decline", handlers.DeclineRequest)
+			conns.POST("/:userId/cancel", handlers.CancelRequest)
+			conns.DELETE("/:userId", handlers.RemoveConnection)
+			conns.POST("/:userId/block", handlers.BlockUser)
+			conns.DELETE("/:userId/block", handlers.UnblockUser)
+		}
 	}
 }

@@ -30,9 +30,10 @@ type NearbyUser struct {
 	CompanyName     string         `json:"company_name"`
 	Bio             string         `json:"bio"`
 	Skills          pq.StringArray `json:"skills" gorm:"type:text[]"`
-	LinkedInURL     string         `json:"linkedin_url,omitempty"`
+	LinkedInURL     string         `json:"linkedin_url,omitempty" gorm:"column:linkedin_url"`
 	ProfilePhotoURL string         `json:"profile_photo_url,omitempty"`
 	DistanceMetres  float64        `json:"distance_metres"`
+	IsConnected     bool           `json:"is_connected"`
 }
 
 type RefreshToken struct {

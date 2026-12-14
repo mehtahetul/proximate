@@ -45,6 +45,7 @@ type NearbyUserResponse struct {
 	LinkedInURL     string    `json:"linkedin_url,omitempty"`
 	ProfilePhotoURL string    `json:"profile_photo_url,omitempty"`
 	DistanceBucket  string    `json:"distance_bucket"`
+	IsConnected     bool      `json:"is_connected"`
 }
 
 // UpdateLocation — PUT /location
@@ -180,6 +181,12 @@ func GetNearby(c *gin.Context) {
 	// cache, sort, and pagination logic above never see the bucket.
 	responseUsers := make([]NearbyUserResponse, len(page))
 	for i, u := range page {
+		// LinkedIn is a connections-only field: same "decide at the
+		// response boundary" rule as distance bucketing.
+		linkedIn := ""
+		if u.IsConnected {
+			linkedIn = u.LinkedInURL
+		}
 		responseUsers[i] = NearbyUserResponse{
 			ID:              u.ID,
 			Name:            u.Name,
@@ -187,9 +194,10 @@ func GetNearby(c *gin.Context) {
 			CompanyName:     u.CompanyName,
 			Bio:             u.Bio,
 			Skills:          u.Skills,
-			LinkedInURL:     u.LinkedInURL,
+			LinkedInURL:     linkedIn,
 			ProfilePhotoURL: u.ProfilePhotoURL,
 			DistanceBucket:  models.BucketDistance(u.DistanceMetres),
+			IsConnected:     u.IsConnected,
 		}
 	}
 

@@ -19,6 +19,8 @@ func UpdateLocation(db *gorm.DB, userID string, lat, lng float64) error {
 
 // FindNearby returns users within radiusMetres of the given point.
 // Returns distance in metres instead of exact coordinates — privacy by design.
+// Users who blocked the searcher, or whom the searcher blocked, are left out,
+// and is_connected tells the handler whether to reveal the LinkedIn URL.
 func FindNearby(db *gorm.DB, lat, lng float64, radiusMetres float64, excludeUserID string) ([]models.NearbyUser, error) {
 	var users []models.NearbyUser
 
@@ -34,24 +36,39 @@ func FindNearby(db *gorm.DB, lat, lng float64, radiusMetres float64, excludeUser
 			p.profile_photo_url,
 			ST_Distance(
 				u.location,
-				ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography
-			) AS distance_metres
+				ST_SetSRID(ST_MakePoint(@lng, @lat), 4326)::geography
+			) AS distance_metres,
+			-- No row for the pair means c.status is NULL; COALESCE turns
+			-- that NULL into false so it scans cleanly into a Go bool.
+			COALESCE(c.status = 'ACCEPTED', false) AS is_connected
 		FROM users u
 		INNER JOIN profiles p ON p.user_id = u.id
+		-- The pair row between the searcher and this user, if any. LEAST/
+		-- GREATEST put the two IDs in the same order the table stores them.
+		LEFT JOIN connections c
+			ON c.user_low_id  = LEAST(u.id, CAST(@me AS uuid))
+		   AND c.user_high_id = GREATEST(u.id, CAST(@me AS uuid))
 		WHERE u.is_visible = true
-		  AND u.id != ?
+		  AND u.id != CAST(@me AS uuid)
 		  AND u.location IS NOT NULL
+		  -- A block hides both people from each other, whoever blocked.
+		  AND (c.status IS NULL OR c.status <> 'BLOCKED')
 		  -- ST_DWithin on the stored, GIST-indexed column: the index can
 		  -- discard every region that can't overlap the search circle.
 		  AND ST_DWithin(
 				u.location,
-				ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography,
-				?
+				ST_SetSRID(ST_MakePoint(@lng, @lat), 4326)::geography,
+				@radius
 			)
 		-- u.id breaks ties between users at the exact same distance, giving
 		-- the stable (distance, id) order that cursor pagination relies on.
 		ORDER BY distance_metres ASC, u.id ASC
-	`, lng, lat, excludeUserID, lng, lat, radiusMetres).Scan(&users).Error
+	`, map[string]interface{}{
+		"lat":    lat,
+		"lng":    lng,
+		"me":     excludeUserID,
+		"radius": radiusMetres,
+	}).Scan(&users).Error
 
 	return users, err
 }

@@ -6,8 +6,10 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/lib/pq"
+	"github.com/mehtahetul/proximate/internal/connection"
 	"github.com/mehtahetul/proximate/internal/db"
 	"github.com/mehtahetul/proximate/internal/models"
+	"github.com/mehtahetul/proximate/internal/repository"
 	"gorm.io/gorm"
 )
 
@@ -158,8 +160,12 @@ func GetMyProfile(c *gin.Context) {
 // ── Get Profile By User ID ───────────────────────────────────────────────────
 
 func GetProfileByID(c *gin.Context) {
-	idParam := c.Param("id")
-	targetID, err := uuid.Parse(idParam)
+	viewerID, err := uuid.Parse(c.MustGet("user_id").(string))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "invalid user id in token"})
+		return
+	}
+	targetID, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid user id"})
 		return
@@ -169,6 +175,27 @@ func GetProfileByID(c *gin.Context) {
 	if err := db.DB.Where("user_id = ?", targetID).First(&profile).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "profile not found"})
 		return
+	}
+
+	// Viewing your own profile through this route: show everything.
+	if viewerID == targetID {
+		c.JSON(http.StatusOK, profile)
+		return
+	}
+
+	conn, err := repository.GetConnection(db.DB, viewerID, targetID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not load connection"})
+		return
+	}
+	// A block in either direction: same 404 as a missing profile.
+	if conn != nil && conn.Status == connection.StatusBlocked {
+		c.JSON(http.StatusNotFound, gin.H{"error": "profile not found"})
+		return
+	}
+	// LinkedIn is for connections only. omitempty drops the blank field.
+	if conn == nil || conn.Status != connection.StatusAccepted {
+		profile.LinkedInURL = ""
 	}
 
 	c.JSON(http.StatusOK, profile)
