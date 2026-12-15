@@ -108,6 +108,9 @@ func applyAction(c *gin.Context, action connection.Action) {
 	var saved bool
 	if row == nil {
 		saved, err = repository.CreateConnection(db.DB, me, other, next)
+	} else if action == connection.ActionBlock {
+		// Blocking also erases the chat, in the same transaction.
+		saved, err = repository.BlockAndDeleteChat(db.DB, row.ID, row.Version, next)
 	} else {
 		saved, err = repository.UpdateConnection(db.DB, row.ID, row.Version, next)
 	}

@@ -24,6 +24,10 @@ func RegisterRoutes(r *gin.Engine) {
 		auth.POST("/logout", handlers.Logout)
 	}
 
+	// No RequireAuth: browsers can't set headers on a WebSocket, so the
+	// handler itself demands an access token as the first message.
+	r.GET("/ws", handlers.Chat)
+
 	// Protected routes
 	protected := r.Group("/")
 	protected.Use(middleware.RequireAuth)
