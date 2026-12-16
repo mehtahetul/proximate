@@ -20,3 +20,12 @@ func CanMessage(s State, sender uuid.UUID) error {
 		return ErrNotConnected
 	}
 }
+
+// CanReadHistory decides whether viewer may open this chat's history. It
+// stays readable after a removal; only a block hides it.
+func CanReadHistory(s State, viewer uuid.UUID) error {
+	if s.Status == StatusBlocked && s.ActorID != viewer {
+		return ErrHidden
+	}
+	return nil
+}

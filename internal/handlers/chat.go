@@ -15,6 +15,7 @@ import (
 	"github.com/mehtahetul/proximate/internal/connection"
 	"github.com/mehtahetul/proximate/internal/db"
 	"github.com/mehtahetul/proximate/internal/models"
+	"github.com/mehtahetul/proximate/internal/ratelimit"
 	"github.com/mehtahetul/proximate/internal/repository"
 )
 
@@ -23,6 +24,9 @@ const (
 	writeTimeout = 10 * time.Second // for one event to reach the device
 	pingInterval = 30 * time.Second // how often we check a device is alive
 	saveTimeout  = 5 * time.Second  // for the database to store a message
+	// Per user, across all their devices.
+	sendsPerMinute = 60
+	readsPerMinute = 120
 
 	// 2000 emoji, each JSON-escaped as 12 bytes, is about 24 KB.
 	maxFrameBytes = 32 * 1024
@@ -38,20 +42,23 @@ var hub = chat.NewHub()
 
 // incoming is every frame a client may send.
 type incoming struct {
-	Type     string `json:"type"`      // "auth" or "send"
+	Type     string `json:"type"`      // "auth", "send" or "read"
 	Token    string `json:"token"`     // auth
 	To       string `json:"to"`        // send: recipient's user ID
 	ClientID string `json:"client_id"` // send: a new UUID per message
 	Body     string `json:"body"`      // send
+	With     string `json:"with"`      // read: the other person in the chat
+	UpTo     int64  `json:"up_to"`     // read: ID of the last message seen
 }
 
 // outgoing is every frame the server may send.
 type outgoing struct {
-	Type      string          `json:"type"`                 // "ready", "sent", "message" or "error"
-	UserID    *uuid.UUID      `json:"user_id,omitempty"`    // ready: who you are
+	Type      string          `json:"type"`                 // "ready", "sent", "message", "read" or "error"
+	UserID    *uuid.UUID      `json:"user_id,omitempty"`    // ready: who you are; read: who did the reading
 	ExpiresAt *time.Time      `json:"expires_at,omitempty"` // ready: when this socket will close
-	With      *uuid.UUID      `json:"with,omitempty"`       // sent/message: the other person in the chat
+	With      *uuid.UUID      `json:"with,omitempty"`       // sent/message/read: the other person in the chat
 	Message   *models.Message `json:"message,omitempty"`    // sent/message
+	UpTo      int64           `json:"up_to,omitempty"`      // read: they have seen everything up to this ID
 	ClientID  string          `json:"client_id,omitempty"`  // error: which send failed
 	Error     string          `json:"error,omitempty"`
 }
@@ -127,17 +134,27 @@ func readMessages(ctx context.Context, conn *websocket.Conn, client *chat.Client
 			client.Queue(encode(outgoing{Type: "error", Error: "invalid JSON"}))
 			continue
 		}
-		if in.Type != "send" {
+		switch in.Type {
+		case "send":
+			handleSend(ctx, client, in)
+		case "read":
+			handleRead(ctx, client, in)
+		default:
 			client.Queue(encode(outgoing{Type: "error", Error: "unknown message type"}))
-			continue
 		}
-		handleSend(ctx, client, in)
 	}
 }
 
 func handleSend(ctx context.Context, client *chat.Client, in incoming) {
+
 	fail := func(reason string) {
 		client.Queue(encode(outgoing{Type: "error", ClientID: in.ClientID, Error: reason}))
+	}
+
+	// Nothing was stored, so the client can retry later with the same client_id.
+	if !ratelimit.Allow(ctx, "chat_send", client.UserID.String(), sendsPerMinute, time.Minute) {
+		fail("too many messages, slow down")
+		return
 	}
 
 	clientID, err := uuid.Parse(in.ClientID)
@@ -185,6 +202,42 @@ func handleSend(ctx context.Context, client *chat.Client, in incoming) {
 	// always the other person from the receiving device's point of view.
 	hub.Deliver(to, encode(outgoing{Type: "message", With: &client.UserID, Message: &msg}), nil)
 	hub.Deliver(client.UserID, encode(outgoing{Type: "message", With: &to, Message: &msg}), client)
+}
+
+// handleRead records how far this user has read and tells everyone's devices.
+func handleRead(ctx context.Context, client *chat.Client, in incoming) {
+	fail := func(reason string) {
+		client.Queue(encode(outgoing{Type: "error", Error: reason}))
+	}
+
+	if !ratelimit.Allow(ctx, "chat_read", client.UserID.String(), readsPerMinute, time.Minute) {
+		fail("too many read updates, slow down")
+		return
+	}
+	with, err := uuid.Parse(in.With)
+	if err != nil || with == client.UserID {
+		fail("invalid user id")
+		return
+	}
+	if in.UpTo <= 0 {
+		fail("up_to must be a message id")
+		return
+	}
+
+	saveCtx, cancel := context.WithTimeout(ctx, saveTimeout)
+	defer cancel()
+	marker, moved, err := repository.MarkRead(db.DB.WithContext(saveCtx), client.UserID, with, in.UpTo)
+	if err != nil {
+		log.Printf("chat: could not save read marker: %v", err)
+		fail("could not update read marker")
+		return
+	}
+	if !moved {
+		return // stay silent, so this can't reveal a block or a removal
+	}
+	// The other person sees "read"; my other devices clear their unread count.
+	hub.Deliver(with, encode(outgoing{Type: "read", With: &client.UserID, UserID: &client.UserID, UpTo: marker}), nil)
+	hub.Deliver(client.UserID, encode(outgoing{Type: "read", With: &with, UserID: &client.UserID, UpTo: marker}), client)
 }
 
 // writeEvents sends queued events to the device, one at a time.

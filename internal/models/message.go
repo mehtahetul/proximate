@@ -15,3 +15,14 @@ type Message struct {
 	Body         string    `json:"body"`
 	CreatedAt    time.Time `json:"created_at"`
 }
+
+// ChatListItem is one entry in GET /chats.
+type ChatListItem struct {
+	UserID          uuid.UUID `json:"user_id" gorm:"column:user_id"`
+	Name            string    `json:"name"`
+	Headline        string    `json:"headline"`
+	ProfilePhotoURL string    `json:"profile_photo_url,omitempty" gorm:"column:profile_photo_url"`
+	Connected       bool      `json:"connected"`    // false: readable, but no new messages
+	UnreadCount     int       `json:"unread_count"` // stops at 100; show "99+"
+	LastMessage     Message   `json:"last_message" gorm:"embedded;embeddedPrefix:last_"`
+}

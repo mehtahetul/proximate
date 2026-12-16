@@ -18,6 +18,8 @@ type Connection struct {
 	DeclinedBy *uuid.UUID        `gorm:"type:uuid;column:declined_by"`
 	DeclinedAt *time.Time        `gorm:"column:declined_at"`
 	Version    int               `gorm:"column:version"`
+	LowReadID  int64             `gorm:"column:low_read_id"`  // how far UserLowID has read
+	HighReadID int64             `gorm:"column:high_read_id"` // how far UserHighID has read
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 }
@@ -30,6 +32,14 @@ func (c *Connection) State() connection.State {
 		DeclinedBy: c.DeclinedBy,
 		DeclinedAt: c.DeclinedAt,
 	}
+}
+
+// ReadUpTo returns the last message ID this person has read in the chat.
+func (c *Connection) ReadUpTo(userID uuid.UUID) int64 {
+	if userID == c.UserLowID {
+		return c.LowReadID
+	}
+	return c.HighReadID
 }
 
 // ConnectionListItem is one entry in GET /connections.

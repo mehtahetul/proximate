@@ -31,3 +31,24 @@ func TestCanMessage(t *testing.T) {
 		})
 	}
 }
+func TestCanReadHistory(t *testing.T) {
+	me, other := uuid.New(), uuid.New()
+	tests := []struct {
+		name  string
+		state State
+		want  error
+	}{
+		{"connected", State{Status: StatusAccepted, ActorID: other}, nil},
+		{"removed by them", State{Status: StatusRemoved, ActorID: other}, nil},
+		{"removed, then they declined me", State{Status: StatusDeclined, ActorID: other}, nil},
+		{"I blocked them", State{Status: StatusBlocked, ActorID: me}, nil},
+		{"they blocked me", State{Status: StatusBlocked, ActorID: other}, ErrHidden},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := CanReadHistory(tt.state, me); !errors.Is(got, tt.want) {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

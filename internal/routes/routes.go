@@ -44,6 +44,8 @@ func RegisterRoutes(r *gin.Engine) {
 		protected.PUT("/profile", handlers.UpdateProfile)
 		protected.GET("/profile/me", handlers.GetMyProfile)
 		protected.GET("/profile/:id", handlers.GetProfileByID)
+		protected.GET("/chats", handlers.ListChats)
+		protected.GET("/chats/:userId/messages", handlers.GetChatHistory)
 		conns := protected.Group("/connections")
 		{
 			conns.GET("", handlers.ListConnections)

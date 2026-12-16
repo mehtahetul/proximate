@@ -4,6 +4,7 @@
 //
 // Type a message and press enter, or one of:
 // /connect  /remove  /block  /unblock  /retry (re-send the last message)
+// /read (mark everything so far as read)  /chats  /history  /history <cursor>
 package main
 
 import (
@@ -14,8 +15,10 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
@@ -67,13 +70,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	send := func(frame map[string]string) {
+	send := func(frame map[string]any) {
 		b, _ := json.Marshal(frame)
 		if err := conn.Write(ctx, websocket.MessageText, b); err != nil {
 			log.Fatal(err)
 		}
 	}
-	send(map[string]string{"type": "auth", "token": token})
+	send(map[string]any{"type": "auth", "token": token})
 
 	go func() { // print everything the server sends
 		for {
@@ -85,11 +88,24 @@ func main() {
 		}
 	}()
 
-	var last map[string]string
+	var last map[string]any
 	path := "/connections/" + other
 	lines := bufio.NewScanner(os.Stdin)
 	for lines.Scan() {
-		switch text := lines.Text(); text {
+		text := lines.Text()
+		if cursor, ok := strings.CutPrefix(text, "/history "); ok {
+			call(token, "GET", "/chats/"+other+"/messages?cursor="+cursor)
+			continue
+		}
+		switch text {
+		case "/history":
+			call(token, "GET", "/chats/"+other+"/messages")
+		case "/chats":
+			call(token, "GET", "/chats")
+		case "/read":
+			// The server lowers this to the newest real message. A real client
+			// sends the ID of the last message actually on screen.
+			send(map[string]any{"type": "read", "with": other, "up_to": int64(math.MaxInt64)})
 		case "/connect":
 			call(token, "POST", path) // run in both terminals: mutual requests auto-accept
 		case "/remove":
@@ -103,7 +119,7 @@ func main() {
 				send(last)
 			}
 		default:
-			last = map[string]string{"type": "send", "to": other, "client_id": uuid.NewString(), "body": text}
+			last = map[string]any{"type": "send", "to": other, "client_id": uuid.NewString(), "body": text}
 			send(last)
 		}
 	}
