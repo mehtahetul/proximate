@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"log/slog"
+
 	"github.com/mehtahetul/proximate/internal/db"
 	"github.com/redis/go-redis/v9"
 )
@@ -26,6 +28,7 @@ func Allow(ctx context.Context, action, who string, limit int, window time.Durat
 		return nil
 	})
 	if err != nil {
+		slog.Warn("rate limit skipped, Redis failed", "action", action, "error", err)
 		return true
 	}
 	return count.Val() <= int64(limit)

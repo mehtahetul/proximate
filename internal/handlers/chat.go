@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
+	"fmt"
+	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -40,6 +42,29 @@ const (
 // One hub for the whole server, like db.DB.
 var hub = chat.NewHub()
 
+var (
+	openSockets  sync.WaitGroup
+	shuttingDown = make(chan struct{}) // closed once, when the server stops
+)
+
+// CloseChats tells every open socket that the server is going away and
+// waits for them to finish. Call it once, after http.Server.Shutdown, when
+// no new socket can arrive.
+func CloseChats(ctx context.Context) error {
+	close(shuttingDown)
+	done := make(chan struct{})
+	go func() {
+		openSockets.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("chat sockets did not close in time: %w", ctx.Err())
+	}
+}
+
 // incoming is every frame a client may send.
 type incoming struct {
 	Type     string `json:"type"`      // "auth", "send" or "read"
@@ -70,6 +95,8 @@ func encode(o outgoing) []byte {
 
 // Chat — GET /ws
 func Chat(c *gin.Context) {
+	openSockets.Add(1)
+	defer openSockets.Done()
 	// Accept also rejects browser pages served from another origin.
 	conn, err := websocket.Accept(c.Writer, c.Request, nil)
 	if err != nil {
@@ -83,7 +110,7 @@ func Chat(c *gin.Context) {
 		conn.Close(closeUnauthorized, "send a valid access token first")
 		return
 	}
-
+	c.Set("user_id", userID.String()) // for the request log
 	// Cancelling ctx stops all the goroutines belonging to this socket.
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
@@ -188,7 +215,7 @@ func handleSend(ctx context.Context, client *chat.Client, in incoming) {
 		fail(err.Error())
 		return
 	case err != nil:
-		log.Printf("chat: could not save message: %v", err)
+		slog.Error("could not save message", "user_id", client.UserID, "error", err)
 		fail("could not send message, please retry")
 		return
 	}
@@ -228,7 +255,7 @@ func handleRead(ctx context.Context, client *chat.Client, in incoming) {
 	defer cancel()
 	marker, moved, err := repository.MarkRead(db.DB.WithContext(saveCtx), client.UserID, with, in.UpTo)
 	if err != nil {
-		log.Printf("chat: could not save read marker: %v", err)
+		slog.Error("could not save read marker", "user_id", client.UserID, "error", err)
 		fail("could not update read marker")
 		return
 	}
@@ -289,5 +316,7 @@ func closeWhenNeeded(ctx context.Context, conn *websocket.Conn, client *chat.Cli
 		conn.Close(closeTokenExpired, "access token expired")
 	case <-client.Slow():
 		conn.Close(closeTooSlow, "too slow, please reconnect")
+	case <-shuttingDown:
+		conn.Close(websocket.StatusGoingAway, "server restarting, please reconnect")
 	}
 }

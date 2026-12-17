@@ -40,6 +40,8 @@ func RegisterRoutes(r *gin.Engine) {
 			middleware.RateLimit("nearby", 30, time.Minute),
 			handlers.GetNearby,
 		)
+		protected.GET("/visibility", handlers.GetVisibility)
+		protected.PUT("/visibility", handlers.SetVisibility)
 		protected.POST("/profile", handlers.CreateProfile)
 		protected.PUT("/profile", handlers.UpdateProfile)
 		protected.GET("/profile/me", handlers.GetMyProfile)

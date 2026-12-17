@@ -65,7 +65,7 @@ func UpdateLocation(c *gin.Context) {
 	}
 
 	if err := repository.UpdateLocation(db.DB, userID, req.Latitude, req.Longitude); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not update location"})
+		serverError(c, "could not update location", err)
 		return
 	}
 
@@ -130,7 +130,14 @@ func GetNearby(c *gin.Context) {
 		}
 		cursor = &decoded
 	}
-
+	// To see others you must be visible yourself. Checked on every request,
+	// before the cache, so hiding takes effect immediately.
+	if visible, ok := loadVisible(c); !ok {
+		return
+	} else if !visible {
+		c.JSON(http.StatusForbidden, gin.H{"error": "turn on your visibility to see people nearby"})
+		return
+	}
 	// --- Fetch the FULL nearby list (cache-hit or cache-miss) ---
 	// We deliberately cache and fetch the entire unpaginated result set,
 	// then slice out the requested page in application code below. This
@@ -159,14 +166,14 @@ func GetNearby(c *gin.Context) {
 	if !cacheHit {
 		fetched, err := repository.FindNearby(db.DB, lat, lng, radius, userID)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "could not fetch nearby users"})
+			serverError(c, "could not fetch nearby users", err)
 			return
 		}
 		allUsers = fetched
 
 		jsonBytes, err := json.Marshal(allUsers)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "could not serialize response"})
+			serverError(c, "could not serialize response", err)
 			return
 		}
 		cache.SetNearby(c.Request.Context(), db.RedisClient, cacheKey, string(jsonBytes))

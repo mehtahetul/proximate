@@ -12,6 +12,7 @@ func UpdateLocation(db *gorm.DB, userID string, lat, lng float64) error {
 	return db.Exec(`
 		UPDATE users
 		SET location = ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography,
+			location_updated_at = NOW(),
 		    updated_at = NOW()
 		WHERE id = ?
 	`, lng, lat, userID).Error
@@ -50,7 +51,9 @@ func FindNearby(db *gorm.DB, lat, lng float64, radiusMetres float64, excludeUser
 		   AND c.user_high_id = GREATEST(u.id, CAST(@me AS uuid))
 		WHERE u.is_visible = true
 		  AND u.id != CAST(@me AS uuid)
-		  AND u.location IS NOT NULL
+		   -- Skips people with no location, and any too old to trust. The
+		  -- worker erases old ones later; this keeps the cutoff exact.
+		  AND u.location_updated_at > NOW() - make_interval(hours => @max_age_hours)
 		  -- A block hides both people from each other, whoever blocked.
 		  AND (c.status IS NULL OR c.status <> 'BLOCKED')
 		  -- ST_DWithin on the stored, GIST-indexed column: the index can
@@ -64,11 +67,23 @@ func FindNearby(db *gorm.DB, lat, lng float64, radiusMetres float64, excludeUser
 		-- the stable (distance, id) order that cursor pagination relies on.
 		ORDER BY distance_metres ASC, u.id ASC
 	`, map[string]interface{}{
-		"lat":    lat,
-		"lng":    lng,
-		"me":     excludeUserID,
-		"radius": radiusMetres,
+		"lat":           lat,
+		"lng":           lng,
+		"me":            excludeUserID,
+		"radius":        radiusMetres,
+		"max_age_hours": LocationMaxAgeHours,
 	}).Scan(&users).Error
 
 	return users, err
+}
+
+// IsVisible reports whether this user appears in other people's /nearby.
+func IsVisible(db *gorm.DB, userID string) (bool, error) {
+	var user models.User
+	err := db.Select("is_visible").Where("id = ?", userID).Take(&user).Error
+	return user.IsVisible, err
+}
+
+func SetVisible(db *gorm.DB, userID string, visible bool) error {
+	return db.Exec(`UPDATE users SET is_visible = ?, updated_at = NOW() WHERE id = ?`, visible, userID).Error
 }

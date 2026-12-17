@@ -42,14 +42,14 @@ func GetChatHistory(c *gin.Context) {
 
 	row, err := repository.GetConnection(db.DB, me, other)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not load chat"})
+		serverError(c, "could not load chat", err)
 		return
 	}
 	if row == nil {
 		// Never interacted: an empty chat if they exist, 404 if they don't.
 		exists, err := repository.HasProfile(db.DB, other)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "could not load chat"})
+			serverError(c, "could not load chat", err)
 			return
 		}
 		if !exists {
@@ -67,7 +67,7 @@ func GetChatHistory(c *gin.Context) {
 	// Ask for one extra row: if it comes back, there is another page.
 	messages, err := repository.ListMessages(db.DB, row.ID, before, historyPageSize+1)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not load chat"})
+		serverError(c, "could not load chat", err)
 		return
 	}
 	resp := HistoryResponse{
@@ -87,12 +87,12 @@ func GetChatHistory(c *gin.Context) {
 func ListChats(c *gin.Context) {
 	me, err := uuid.Parse(c.MustGet("user_id").(string))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "invalid user id in token"})
+		serverError(c, "invalid user id in token", err)
 		return
 	}
 	chats, err := repository.ListChats(db.DB, me)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not list chats"})
+		serverError(c, "could not list chats", err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"chats": chats, "count": len(chats)})

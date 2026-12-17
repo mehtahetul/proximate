@@ -3,6 +3,7 @@ package handlers
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"os"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/mehtahetul/proximate/internal/db"
 	"github.com/mehtahetul/proximate/internal/models"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 // ── Register ────────────────────────────────────────────────────────────────
@@ -32,7 +34,7 @@ func Register(c *gin.Context) {
 	// Hash the password — never store plaintext
 	hashed, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not hash password"})
+		serverError(c, "could not hash password", err)
 		return
 	}
 
@@ -41,21 +43,24 @@ func Register(c *gin.Context) {
 		Password: string(hashed),
 	}
 
-	// Insert into DB — GORM returns error if email already exists (unique constraint)
-	if err := db.DB.Create(&user).Error; err != nil {
+	// The UNIQUE constraint on email is what rejects duplicates.
+	if err := db.DB.Create(&user).Error; errors.Is(err, gorm.ErrDuplicatedKey) {
 		c.JSON(http.StatusConflict, gin.H{"error": "email already registered"})
+		return
+	} else if err != nil {
+		serverError(c, "could not create account", err)
 		return
 	}
 
 	token, err := generateJWT(user.ID.String())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not generate token"})
+		serverError(c, "could not generate token", err)
 		return
 	}
 
 	refreshToken, err := generateRefreshToken(user.ID.String())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not generate refresh token"})
+		serverError(c, "could not generate refresh token", err)
 		return
 	}
 
@@ -81,9 +86,12 @@ func Login(c *gin.Context) {
 	}
 
 	var user models.User
-	if err := db.DB.Where("email = ?", req.Email).First(&user).Error; err != nil {
+	if err := db.DB.Where("email = ?", req.Email).First(&user).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		// Don't reveal whether email exists or not — security best practice
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credentials"})
+		return
+	} else if err != nil {
+		serverError(c, "could not log in", err)
 		return
 	}
 
@@ -94,13 +102,13 @@ func Login(c *gin.Context) {
 
 	token, err := generateJWT(user.ID.String())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not generate token"})
+		serverError(c, "could not generate token", err)
 		return
 	}
 
 	refreshToken, err := generateRefreshToken(user.ID.String())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not generate refresh token"})
+		serverError(c, "could not generate refresh token", err)
 		return
 	}
 
@@ -168,9 +176,12 @@ func Refresh(c *gin.Context) {
 
 	// Look up the refresh token in DB
 	var rt models.RefreshToken
-	if err := db.DB.Where("token = ?", req.RefreshToken).First(&rt).Error; err != nil {
+	if err := db.DB.Where("token = ?", req.RefreshToken).First(&rt).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		// Token not found — either never existed or already deleted (logged out)
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid refresh token"})
+		return
+	} else if err != nil {
+		serverError(c, "could not refresh session", err)
 		return
 	}
 
@@ -185,7 +196,7 @@ func Refresh(c *gin.Context) {
 	// Issue a new access token
 	newAccessToken, err := generateJWT(rt.UserID.String())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not generate token"})
+		serverError(c, "could not generate token", err)
 		return
 	}
 
@@ -207,7 +218,10 @@ func Logout(c *gin.Context) {
 	}
 
 	// Delete the refresh token — this kills the session
-	db.DB.Where("token = ?", req.RefreshToken).Delete(&models.RefreshToken{})
+	if err := db.DB.Where("token = ?", req.RefreshToken).Delete(&models.RefreshToken{}).Error; err != nil {
+		serverError(c, "could not log out", err)
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "logged out"})
 }

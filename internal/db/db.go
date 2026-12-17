@@ -1,7 +1,7 @@
 package db
 
 import (
-	"log"
+	"fmt"
 	"net/url"
 	"os"
 
@@ -25,12 +25,15 @@ func databaseURL(scheme string) string {
 	return u.String()
 }
 
-func Connect() {
+func Connect() error {
 	var err error
-	DB, err = gorm.Open(postgres.Open(databaseURL("postgres")), &gorm.Config{})
+	DB, err = gorm.Open(postgres.Open(databaseURL("postgres")), &gorm.Config{
+		Logger: queryLogger{},
+		// Turns Postgres's "unique violation" into gorm.ErrDuplicatedKey.
+		TranslateError: true,
+	})
 	if err != nil {
-		log.Fatalf("Failed to connect to database: %v", err)
+		return fmt.Errorf("connect to database: %w", err)
 	}
-
-	log.Println("Database connected successfully")
+	return nil
 }

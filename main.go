@@ -1,34 +1,104 @@
 package main
 
 import (
-	"log"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
 	"github.com/mehtahetul/proximate/internal/db"
+	"github.com/mehtahetul/proximate/internal/handlers"
+	"github.com/mehtahetul/proximate/internal/middleware"
 	"github.com/mehtahetul/proximate/internal/routes"
+	"github.com/mehtahetul/proximate/internal/worker"
+)
+
+const (
+	cleanupInterval = 10 * time.Minute
+	shutdownTimeout = 10 * time.Second
 )
 
 func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	if err := run(); err != nil {
+		slog.Error("server failed", "error", err)
+		os.Exit(1)
+	}
+	slog.Info("server stopped")
+}
+
+func run() error {
 	if err := godotenv.Load(); err != nil {
-		log.Fatal("Error loading .env file")
+		return fmt.Errorf("load .env file: %w", err)
 	}
 
 	// Schema first: bring the database up to the latest migration
 	// before anything tries to query it.
-	db.RunMigrations()
-	db.Connect()
-	db.ConnectRedis()
+	if err := db.RunMigrations(); err != nil {
+		return err
+	}
+	if err := db.Connect(); err != nil {
+		return err
+	}
+	if err := db.ConnectRedis(); err != nil {
+		return err
+	}
 
-	r := gin.Default()
+	// Our own logger and recovery instead of gin.Default()'s, which print
+	// full URLs. The logger goes first so it also sees requests that panic.
+	r := gin.New()
+	r.Use(middleware.RequestLogger, middleware.Recovery())
 
 	// Trust no proxies: ClientIP() then uses the real TCP peer address and
 	// ignores X-Forwarded-For, which any client can forge. On Railway
-	// (Day 16) this becomes Railway's proxy range instead of nil.
+	// (Day 13) this becomes Railway's proxy range instead of nil.
 	if err := r.SetTrustedProxies(nil); err != nil {
-		log.Fatalf("Failed to configure trusted proxies: %v", err)
+		return fmt.Errorf("configure trusted proxies: %w", err)
 	}
-
 	routes.RegisterRoutes(r)
-	r.Run(":8080")
+
+	// ctx is cancelled by Ctrl+C, or by the SIGTERM a host sends on redeploy.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		worker.RunCleanup(ctx, db.DB, cleanupInterval)
+	}()
+
+	srv := &http.Server{Addr: ":8080", Handler: r, ReadHeaderTimeout: 10 * time.Second}
+	srvErr := make(chan error, 1)
+	go func() { srvErr <- srv.ListenAndServe() }()
+	slog.Info("server started", "addr", srv.Addr)
+
+	select {
+	case err := <-srvErr: // e.g. the port is already in use
+		return fmt.Errorf("listen: %w", err)
+	case <-ctx.Done():
+	}
+	stop() // a second Ctrl+C now kills the process at once
+	slog.Info("shutting down")
+
+	// One deadline shared by all three steps below.
+	deadline, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+
+	// Shutdown stops new requests and waits for running ones. It ignores
+	// WebSockets, so those are closed separately.
+	err := srv.Shutdown(deadline)
+	err = errors.Join(err, handlers.CloseChats(deadline))
+	select {
+	case <-workerDone:
+	case <-deadline.Done():
+		err = errors.Join(err, errors.New("cleanup worker did not stop in time"))
+	}
+	return err
 }

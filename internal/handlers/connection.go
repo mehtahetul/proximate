@@ -28,7 +28,7 @@ func UnblockUser(c *gin.Context)      { applyAction(c, connection.ActionUnblock)
 func parsePair(c *gin.Context) (me, other uuid.UUID, ok bool) {
 	me, err := uuid.Parse(c.MustGet("user_id").(string))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "invalid user id in token"})
+		serverError(c, "invalid user id in token", err)
 		return me, other, false
 	}
 	other, err = uuid.Parse(c.Param("userId"))
@@ -52,7 +52,7 @@ func applyAction(c *gin.Context, action connection.Action) {
 	// The other person must exist and have a profile. Same 404 whether
 	// they don't exist or blocked us, so a block can't be detected.
 	if exists, err := repository.HasProfile(db.DB, other); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not look up user"})
+		serverError(c, "could not look up user", err)
 		return
 	} else if !exists {
 		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
@@ -63,7 +63,7 @@ func applyAction(c *gin.Context, action connection.Action) {
 	// needs a profile too — otherwise the other side sees a blank person.
 	if action == connection.ActionRequest || action == connection.ActionAccept {
 		if has, err := repository.HasProfile(db.DB, me); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "could not look up your profile"})
+			serverError(c, "could not look up your profile", err)
 			return
 		} else if !has {
 			c.JSON(http.StatusForbidden, gin.H{"error": "create your profile first"})
@@ -73,7 +73,7 @@ func applyAction(c *gin.Context, action connection.Action) {
 
 	row, err := repository.GetConnection(db.DB, me, other)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not load connection"})
+		serverError(c, "could not load connection", err)
 		return
 	}
 	var cur connection.State // zero value = no row yet
@@ -100,7 +100,7 @@ func applyAction(c *gin.Context, action connection.Action) {
 		})
 		return
 	case err != nil:
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not apply action"})
+		serverError(c, "could not apply action", err)
 		return
 	}
 
@@ -115,7 +115,7 @@ func applyAction(c *gin.Context, action connection.Action) {
 		saved, err = repository.UpdateConnection(db.DB, row.ID, row.Version, next)
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not save connection"})
+		serverError(c, "could not save connection", err)
 		return
 	}
 	if !saved {
@@ -141,7 +141,7 @@ func GetConnectionStatus(c *gin.Context) {
 	}
 	row, err := repository.GetConnection(db.DB, me, other)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not load connection"})
+		serverError(c, "could not load connection", err)
 		return
 	}
 	if row == nil {
@@ -160,7 +160,7 @@ func GetConnectionStatus(c *gin.Context) {
 func ListConnections(c *gin.Context) {
 	me, err := uuid.Parse(c.MustGet("user_id").(string))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "invalid user id in token"})
+		serverError(c, "invalid user id in token", err)
 		return
 	}
 	filter := c.DefaultQuery("status", "connected")
@@ -170,7 +170,7 @@ func ListConnections(c *gin.Context) {
 	}
 	items, err := repository.ListConnections(db.DB, me, filter)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not list connections"})
+		serverError(c, "could not list connections", err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"users": items, "count": len(items)})

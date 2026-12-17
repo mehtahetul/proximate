@@ -3,6 +3,8 @@ package handlers
 import (
 	"net/http"
 
+	"errors"
+
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/lib/pq"
@@ -29,7 +31,7 @@ func CreateProfile(c *gin.Context) {
 	userIDStr := c.MustGet("user_id").(string)
 	userID, err := uuid.Parse(userIDStr)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "invalid user id in token"})
+		serverError(c, "invalid user id in token", err)
 		return
 	}
 
@@ -47,7 +49,7 @@ func CreateProfile(c *gin.Context) {
 		return
 	}
 	if err != gorm.ErrRecordNotFound {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not check existing profile"})
+		serverError(c, "could not check existing profile", err)
 		return
 	}
 
@@ -63,7 +65,7 @@ func CreateProfile(c *gin.Context) {
 	}
 
 	if err := db.DB.Create(&profile).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not create profile"})
+		serverError(c, "could not create profile", err)
 		return
 	}
 
@@ -87,13 +89,16 @@ func UpdateProfile(c *gin.Context) {
 	userIDStr := c.MustGet("user_id").(string)
 	userID, err := uuid.Parse(userIDStr)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "invalid user id in token"})
+		serverError(c, "invalid user id in token", err)
 		return
 	}
 
 	var profile models.Profile
-	if err := db.DB.Where("user_id = ?", userID).First(&profile).Error; err != nil {
+	if err := db.DB.Where("user_id = ?", userID).First(&profile).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "profile not found"})
+		return
+	} else if err != nil {
+		serverError(c, "could not load profile", err)
 		return
 	}
 
@@ -129,7 +134,7 @@ func UpdateProfile(c *gin.Context) {
 	updates["updated_at"] = gorm.Expr("NOW()")
 
 	if err := db.DB.Model(&profile).Updates(updates).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not update profile"})
+		serverError(c, "could not update profile", err)
 		return
 	}
 
@@ -144,13 +149,16 @@ func GetMyProfile(c *gin.Context) {
 	userIDStr := c.MustGet("user_id").(string)
 	userID, err := uuid.Parse(userIDStr)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "invalid user id in token"})
+		serverError(c, "invalid user id in token", err)
 		return
 	}
 
 	var profile models.Profile
-	if err := db.DB.Where("user_id = ?", userID).First(&profile).Error; err != nil {
+	if err := db.DB.Where("user_id = ?", userID).First(&profile).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "profile not found"})
+		return
+	} else if err != nil {
+		serverError(c, "could not load profile", err)
 		return
 	}
 
@@ -162,7 +170,7 @@ func GetMyProfile(c *gin.Context) {
 func GetProfileByID(c *gin.Context) {
 	viewerID, err := uuid.Parse(c.MustGet("user_id").(string))
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "invalid user id in token"})
+		serverError(c, "invalid user id in token", err)
 		return
 	}
 	targetID, err := uuid.Parse(c.Param("id"))
@@ -172,8 +180,11 @@ func GetProfileByID(c *gin.Context) {
 	}
 
 	var profile models.Profile
-	if err := db.DB.Where("user_id = ?", targetID).First(&profile).Error; err != nil {
+	if err := db.DB.Where("user_id = ?", targetID).First(&profile).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "profile not found"})
+		return
+	} else if err != nil {
+		serverError(c, "could not load profile", err)
 		return
 	}
 
@@ -185,7 +196,7 @@ func GetProfileByID(c *gin.Context) {
 
 	conn, err := repository.GetConnection(db.DB, viewerID, targetID)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not load connection"})
+		serverError(c, "could not load connection", err)
 		return
 	}
 	// A block in either direction: same 404 as a missing profile.
