@@ -1,6 +1,6 @@
 # Proximate — Feature Status
 
-_Last updated: Day 11 (16 Dec 2026). Days 1–10 verified against `github.com/mehtahetul/proximate`; Day 11 tested end to end and confirmed working on Hetul's machine._
+_Last updated: Day 12 (17 Dec 2026). Days 1–11 verified against `github.com/mehtahetul/proximate`; Day 12 tested end to end and confirmed working on Hetul's machine._
 
 Proximate is a proximity-based professional discovery app built as a deep-learning
 project targeting 14 core backend/system-design concepts. Stack: Go, Gin, GORM,
@@ -9,7 +9,7 @@ PostgreSQL + PostGIS, Redis (`go-redis/v9`), JWT (`golang-jwt`), `godotenv`,
 
 ---
 
-## ✅ Completed Features (Days 1–11)
+## ✅ Completed Features (Days 1–12)
 
 ### 1. Project Scaffold & Environment (Day 1)
 - Go module + Gin server bootstrapped on Mac M1; PostgreSQL and Redis via Homebrew.
@@ -157,6 +157,33 @@ PostgreSQL + PostGIS, Redis (`go-redis/v9`), JWT (`golang-jwt`), `godotenv`,
   people stay in the chat list.
 - Test client gained `/read`, `/chats`, `/history` and `/history <cursor>`.
 
+### 12. Cleanup Worker, Structured Logs, Visibility & Graceful Shutdown (Day 12)
+- **24-hour location rule** (migration `000007`): new `users.location_updated_at`. `/nearby`
+  ignores anyone whose last `PUT /location` is over 24 hours old. A CHECK constraint keeps
+  `location` and its time both set or both empty, so no location can escape expiry.
+- **Cleanup worker** (`internal/worker`): a goroutine that runs at startup and every
+  10 minutes. Deletes expired refresh tokens and **erases** locations over 24 hours old.
+  The query enforces the cutoff exactly; the worker only removes the data.
+- **Structured JSON logs** (`slog`): one line per request with request ID, method, route
+  pattern, status, duration and user ID. The ID is also returned as `X-Request-ID`.
+  IP addresses are logged for `/auth/*` only. Successful `/health` calls are not logged.
+- **Real causes for every 500:** `serverError(c, message, err)` sends the client a safe
+  message and puts the real error on the request's log line.
+- **Privacy leaks found and fixed:** Gin's default logger printed `/nearby?lat=..&lng=..`
+  (exact positions), and GORM's printed failed queries with emails and refresh tokens
+  filled in. Both are replaced. A test checks that coordinates never reach the logs.
+- **Bug found and fixed:** login, refresh, register and profile lookups treated *any*
+  database error as "invalid credentials", "invalid refresh token", "already registered"
+  or "not found". An outage now returns 500. Logout reports a failed delete.
+- **Visibility:** `GET/PUT /visibility`. Hidden people don't appear in `/nearby` and can't
+  use it (403), so nobody can watch unseen. Connections, chats and profile links still work.
+  Checked before the cache, so it applies to the hidden person at once; others may see
+  them for up to 30 s.
+- **Graceful shutdown** on Ctrl+C or SIGTERM: finish running requests, close chat sockets
+  with code `1001`, stop the worker, all within 10 seconds.
+- **Testing note:** seeded locations also expire, so re-run `scripts/seed.sql` before testing
+  `/nearby` on a later day.
+
 ---
 
 ## 📋 Full Current API Surface
@@ -169,7 +196,9 @@ PostgreSQL + PostGIS, Redis (`go-redis/v9`), JWT (`golang-jwt`), `godotenv`,
 | POST | `/auth/refresh` | No (token in body) | 10/min (IP) | New access token |
 | POST | `/auth/logout` | No (token in body) | 10/min (IP) | Deletes refresh token |
 | PUT | `/location` | Yes | 30/min | Updates location |
-| GET | `/nearby` | Yes | 30/min | Paginated, cached, bucketed; hides blocked; `is_connected`; LinkedIn for connections only |
+| GET | `/nearby` | Yes | 30/min | Paginated, cached, bucketed; hides blocked and locations over 24 h old; 403 if you are hidden; `is_connected`; LinkedIn for connections only |
+| GET | `/visibility` | Yes | — | `{visible}` |
+| PUT | `/visibility` | Yes | — | `{visible: true/false}` |
 | POST | `/profile` | Yes | — | Create-only, 409 if exists |
 | PUT | `/profile` | Yes | — | Partial update |
 | GET | `/profile/me` | Yes | — | Own profile |
@@ -195,7 +224,7 @@ PostgreSQL + PostGIS, Redis (`go-redis/v9`), JWT (`golang-jwt`), `godotenv`,
 - ✅ Normalized DB design · ✅ Cursor-based pagination · ✅ Privacy by design
 - ✅ **Connection state machine** (Day 9; plus optimistic locking and cache invalidation)
 - ✅ **WebSocket real-time** (Day 10; plus idempotent sends and row locking)
-- ⬜ Async background jobs · ⬜ Observability basics
+- ✅ **Async background jobs** (Day 12) · ✅ **Observability basics** (Day 12)
 - ⬜ Containerized cloud deployment
 
 ---
@@ -207,8 +236,8 @@ PostgreSQL + PostGIS, Redis (`go-redis/v9`), JWT (`golang-jwt`), `godotenv`,
 | 9 | Connection state machine + blocking + LinkedIn gating | ✅ Done |
 | 10 | WebSocket hub, authenticated socket, saving and sending 1:1 messages (connections only, text only) | ✅ Done |
 | 11 | Chat history pagination, live read receipts, chat list with unread counts, message rate limit | ✅ Done |
-| 12 | Cleanup worker (expired refresh tokens, hide locations older than 24 h) + structured logs, request IDs, request timing | Next |
-| 13 | Docker, docker-compose, Railway deployment | — |
+| 12 | Cleanup worker, 24-hour location rule, structured logs, request IDs, visibility switch, graceful shutdown | ✅ Done |
+| 13 | Docker, docker-compose, Railway deployment | Next |
 | 14–15 | Minimal frontend (login, nearby, connections, chat) in plain HTML/CSS/JS | — |
 | 16 | Google OAuth | — |
 | 17 | README, architecture diagram, updated resume bullets | — |
@@ -222,6 +251,13 @@ indicators, online/offline presence, group chat, multi-server chat via Redis pub
 **Open issue, fix before deployment (Day 13):** `/auth/*` is limited to 10/min per IP. If
 campus Wi-Fi puts many users behind one address, they share that limit, and sockets now
 need a token refresh every 15 minutes.
+
+**Also needed for Day 13:** the server exits if there is no `.env` file, the port (`8080`) and
+`sslmode=disable` are hard-coded, trusted proxies must be set for Railway (or every user
+shares one IP), and Gin should run in release mode.
+
+**Known, not fixed:** login answers faster for an unknown email than for a wrong password
+(no bcrypt check), so timing can reveal whether an email is registered.
 
 ---
 
@@ -245,3 +281,6 @@ need a token refresh every 15 minutes.
 15. **Pick the simplest cursor the ordering allows.** A unique, increasing ID needs no tiebreak.
 16. **Put "only move forward" rules inside the `UPDATE` itself,** not in a read followed by a write.
 17. **Redis commands that must both happen go in one transaction.**
+18. **Enforce time rules in the query; use the worker only to remove data.** A late worker must never change behaviour.
+19. **Logs are a place data leaks.** Log route patterns, never URLs, and never query values.
+20. **Only "not found" means not found.** Any other database error is a 500, logged with its cause.
