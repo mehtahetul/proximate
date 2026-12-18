@@ -16,12 +16,13 @@ func RegisterRoutes(r *gin.Engine) {
 
 	// Public routes
 	auth := r.Group("/auth")
-	auth.Use(middleware.RateLimit("auth", 10, time.Minute))
+	// These count per IP, and a whole campus can share one, so they are
+	// loose. Login has a second, strict limit per account in its handler.
 	{
-		auth.POST("/register", handlers.Register)
-		auth.POST("/login", handlers.Login)
-		auth.POST("/refresh", handlers.Refresh)
-		auth.POST("/logout", handlers.Logout)
+		auth.POST("/register", middleware.RateLimit("register", 30, time.Minute), handlers.Register)
+		auth.POST("/login", middleware.RateLimit("login", 100, time.Minute), handlers.Login)
+		auth.POST("/refresh", middleware.RateLimit("session", 300, time.Minute), handlers.Refresh)
+		auth.POST("/logout", middleware.RateLimit("session", 300, time.Minute), handlers.Logout)
 	}
 
 	// No RequireAuth: browsers can't set headers on a WebSocket, so the

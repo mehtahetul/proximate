@@ -15,12 +15,18 @@ var DB *gorm.DB
 // url.UserPassword escapes special characters in the password, so a
 // password containing '@' or '/' can't break the URL.
 func databaseURL(scheme string) string {
+	// Fine unencrypted while Postgres is on the same machine. A database
+	// reached over a real network must set DB_SSLMODE=require or stricter.
+	sslmode := os.Getenv("DB_SSLMODE")
+	if sslmode == "" {
+		sslmode = "disable"
+	}
 	u := url.URL{
 		Scheme:   scheme,
 		User:     url.UserPassword(os.Getenv("DB_USER"), os.Getenv("DB_PASSWORD")),
 		Host:     os.Getenv("DB_HOST") + ":" + os.Getenv("DB_PORT"),
 		Path:     os.Getenv("DB_NAME"),
-		RawQuery: "sslmode=disable",
+		RawQuery: url.Values{"sslmode": {sslmode}}.Encode(),
 	}
 	return u.String()
 }

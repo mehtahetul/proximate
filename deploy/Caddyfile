@@ -1,0 +1,17 @@
+{
+	# Caddy logs failed requests with the full URL, and /nearby has exact
+	# coordinates in its URL. Drop the request details from every log line.
+	log {
+		format filter {
+			wrap json
+			fields {
+				request delete
+			}
+		}
+	}
+}
+
+# A domain name here makes Caddy get and renew its HTTPS certificate.
+{$SITE_ADDRESS} {
+	reverse_proxy app:8080
+}

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/joho/godotenv"
+	"github.com/mehtahetul/proximate/internal/config"
 	"github.com/mehtahetul/proximate/internal/db"
 	"github.com/mehtahetul/proximate/internal/handlers"
 	"github.com/mehtahetul/proximate/internal/middleware"
@@ -35,8 +35,9 @@ func main() {
 }
 
 func run() error {
-	if err := godotenv.Load(); err != nil {
-		return fmt.Errorf("load .env file: %w", err)
+	cfg, err := config.Load()
+	if err != nil {
+		return err
 	}
 
 	// Schema first: bring the database up to the latest migration
@@ -56,10 +57,10 @@ func run() error {
 	r := gin.New()
 	r.Use(middleware.RequestLogger, middleware.Recovery())
 
-	// Trust no proxies: ClientIP() then uses the real TCP peer address and
-	// ignores X-Forwarded-For, which any client can forge. On Railway
-	// (Day 13) this becomes Railway's proxy range instead of nil.
-	if err := r.SetTrustedProxies(nil); err != nil {
+	// ClientIP() believes X-Forwarded-For only when the request comes from
+	// one of these addresses, because any client can forge that header.
+	// Empty locally; in Docker it is the network that Caddy is on.
+	if err := r.SetTrustedProxies(cfg.TrustedProxies); err != nil {
 		return fmt.Errorf("configure trusted proxies: %w", err)
 	}
 	routes.RegisterRoutes(r)
@@ -74,7 +75,7 @@ func run() error {
 		worker.RunCleanup(ctx, db.DB, cleanupInterval)
 	}()
 
-	srv := &http.Server{Addr: ":8080", Handler: r, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: ":" + cfg.Port, Handler: r, ReadHeaderTimeout: 10 * time.Second}
 	srvErr := make(chan error, 1)
 	go func() { srvErr <- srv.ListenAndServe() }()
 	slog.Info("server started", "addr", srv.Addr)
@@ -93,7 +94,7 @@ func run() error {
 
 	// Shutdown stops new requests and waits for running ones. It ignores
 	// WebSockets, so those are closed separately.
-	err := srv.Shutdown(deadline)
+	err = srv.Shutdown(deadline)
 	err = errors.Join(err, handlers.CloseChats(deadline))
 	select {
 	case <-workerDone:

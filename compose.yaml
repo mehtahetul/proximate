@@ -1,0 +1,82 @@
+# Docker keeps container logs forever unless told otherwise.
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "3" }
+
+services:
+  # The only container reachable from outside.
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "443:443"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set it in .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data # certificates
+    depends_on: [app]
+    logging: *logging
+
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      GIN_MODE: release
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_USER: proximate
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+      DB_NAME: proximate
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      JWT_SECRET: ${JWT_SECRET:?set it in .env}
+      TRUSTED_PROXIES: 172.30.0.0/24 # the network at the bottom
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    # Our own shutdown may take 10 s, which is exactly when Docker would kill it.
+    stop_grace_period: 15s
+    logging: *logging
+
+  db:
+    build:
+      context: deploy
+      dockerfile: postgres.Dockerfile
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: proximate
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+      POSTGRES_DB: proximate
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP on purpose: during first-time setup Postgres answers on its
+      # local socket only, then restarts.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "proximate"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", ""] # only caches and counters: nothing to save
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24 # fixed, so the app knows which proxy to trust
+
+volumes:
+  db_data:
+  caddy_data:

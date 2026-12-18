@@ -8,11 +8,14 @@ import (
 	"os"
 	"time"
 
+	"crypto/sha256"
+
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/mehtahetul/proximate/internal/db"
 	"github.com/mehtahetul/proximate/internal/models"
+	"github.com/mehtahetul/proximate/internal/ratelimit"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
@@ -78,10 +81,22 @@ type LoginRequest struct {
 	Password string `json:"password" binding:"required"`
 }
 
+// loginsPerMinute is per email and IP address together.
+const loginsPerMinute = 10
+
 func Login(c *gin.Context) {
 	var req LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Slows password guessing against one account. Counting email and IP
+	// together means a stranger can't lock you out by failing as you.
+	// Hashed so that no email address is stored in Redis.
+	who := sha256.Sum256([]byte(req.Email + "|" + c.ClientIP()))
+	if !ratelimit.Allow(c.Request.Context(), "login_account", hex.EncodeToString(who[:]), loginsPerMinute, time.Minute) {
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many login attempts, wait a minute"})
 		return
 	}
 
