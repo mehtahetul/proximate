@@ -1,15 +1,16 @@
 # Proximate — Feature Status
 
-_Last updated: Day 12 (17 Dec 2026). Days 1–11 verified against `github.com/mehtahetul/proximate`; Day 12 tested end to end and confirmed working on Hetul's machine._
+_Last updated: Day 13 (18 Dec 2026). Live at `https://proximate-hetul.duckdns.org`. Day 13 code checked against `github.com/mehtahetul/proximate`; deployment checks run and confirmed by Hetul._
 
 Proximate is a proximity-based professional discovery app built as a deep-learning
 project targeting 14 core backend/system-design concepts. Stack: Go, Gin, GORM,
 PostgreSQL + PostGIS, Redis (`go-redis/v9`), JWT (`golang-jwt`), `godotenv`,
-`golang-migrate`, `coder/websocket`. Deployment target: Railway.
+`golang-migrate`, `coder/websocket`. Deployed on one AWS Lightsail server running Docker
+Compose, behind Caddy (HTTPS).
 
 ---
 
-## ✅ Completed Features (Days 1–12)
+## ✅ Completed Features (Days 1–13)
 
 ### 1. Project Scaffold & Environment (Day 1)
 - Go module + Gin server bootstrapped on Mac M1; PostgreSQL and Redis via Homebrew.
@@ -33,7 +34,7 @@ PostgreSQL + PostGIS, Redis (`go-redis/v9`), JWT (`golang-jwt`), `godotenv`,
 - Cache-aside on `/nearby`: key `nearby:<userID>:<lat>:<lng>:<radius>` (lat/lng rounded
   to 4 dp), 30 s TTL, `X-Cache: HIT/MISS` header.
 - Fixed Window rate limiting via Redis `INCR` + `EXPIRE` (made atomic on Day 11), keyed by user ID or client IP.
-  `/auth/*` 10/min, `/location` and `/nearby` 30/min. **Fail-open** if Redis is down.
+  `/auth/*` 10/min (split up on Day 13), `/location` and `/nearby` 30/min. **Fail-open** if Redis is down.
 
 ### 5. User Profile API (Day 5)
 - Separate `profiles` table, one-to-one with `users` (UNIQUE FK, `ON DELETE CASCADE`):
@@ -65,7 +66,7 @@ PostgreSQL + PostGIS, Redis (`go-redis/v9`), JWT (`golang-jwt`), `godotenv`,
   `location GEOGRAPHY(POINT, 4326)`** column, fixing the schema/code mismatch.
 - `(distance, id)` tiebreak moved into the SQL `ORDER BY`; skills scan fix.
 - `SetTrustedProxies(nil)` so `ClientIP()` can't be spoofed via `X-Forwarded-For`
-  (matters for IP-based rate limiting).
+  (matters for IP-based rate limiting). Configurable since Day 13.
 - `scripts/seed.sql`: 9 test users covering edge cases (identical location for tiebreak,
   no profile, invisible, far away, no location). Password for all: `password123`.
 
@@ -184,6 +185,40 @@ PostgreSQL + PostGIS, Redis (`go-redis/v9`), JWT (`golang-jwt`), `godotenv`,
 - **Testing note:** seeded locations also expire, so re-run `scripts/seed.sql` before testing
   `/nearby` on a later day.
 
+### 13. Docker, HTTPS & Cloud Deployment (Day 13)
+- **Checked settings** (`internal/config`): `.env` is now optional, since containers get their
+  settings from the environment. All missing settings are reported at once. New optional
+  settings: `PORT`, `TRUSTED_PROXIES`, `DB_SSLMODE`.
+- **Security hole closed:** nothing checked `JWT_SECRET`, so an empty one would have let anyone
+  sign a token for any user. The server now refuses to start with fewer than 32 characters.
+- **Login limits:** the shared 10/min per IP on `/auth/*` could lock out a whole campus on one
+  address. Login is now 10/min per **email + IP** (hashed, so no emails in Redis) plus 100/min
+  per IP. Limiting by email alone would let a stranger lock someone out. Trade-off: an
+  attacker with many IPs gets more guesses at one account.
+- **Docker Compose**, four containers: Caddy, the app, Postgres 17 + PostGIS, Redis. Only Caddy
+  is reachable from outside.
+  - The app image is built in two stages: compile with Go, then copy the binary into a small
+    Alpine image that runs as a non-root user.
+  - The PostGIS image is our own, so one file works on both ARM and Intel.
+  - The database health check uses TCP, because first-time setup answers on the local socket
+    before Postgres is really ready.
+  - The app gets 15 s to stop. Docker's default of 10 s equals our own shutdown limit and
+    could kill it mid-shutdown.
+- **Caddy** gets and renews the HTTPS certificate and redirects HTTP to HTTPS. Request details
+  are removed from its logs, because it logs failed requests with the full URL and
+  `/nearby` has coordinates in its URL.
+- **Real client IPs:** the app believes `X-Forwarded-For` only from the Compose network
+  (`172.30.0.0/24`), and Caddy overwrites any value a client sends.
+- **Hosting:** AWS Lightsail, 2 GB RAM, Ubuntu 24.04, static IP, 2 GB swap, free DuckDNS name.
+  Region is Sydney, because AWS assigns it to new Indian accounts.
+- **Checked live:** HTTPS works, only ports 80 and 443 answer (plus 22 for SSH), a forged
+  `X-Forwarded-For` is ignored, and the app comes back by itself after a reboot.
+- **Run locally:** `docker compose up -d --build`, then `http://localhost:8080`. Docker has its
+  own database, separate from Homebrew's.
+- **Deploy a new version** (on the server): `cd ~/proximate && git pull && docker compose up -d --build`
+- **Never on the server:** `scripts/seed.sql` (deletes every user and adds public passwords) or
+  `docker compose down -v` (deletes the database).
+
 ---
 
 ## 📋 Full Current API Surface
@@ -191,10 +226,10 @@ PostgreSQL + PostGIS, Redis (`go-redis/v9`), JWT (`golang-jwt`), `godotenv`,
 | Method | Path | Auth | Rate Limit | Notes |
 |---|---|---|---|---|
 | GET | `/health` | No | — | Liveness check |
-| POST | `/auth/register` | No | 10/min (IP) | Returns access + refresh token |
-| POST | `/auth/login` | No | 10/min (IP) | Returns access + refresh token |
-| POST | `/auth/refresh` | No (token in body) | 10/min (IP) | New access token |
-| POST | `/auth/logout` | No (token in body) | 10/min (IP) | Deletes refresh token |
+| POST | `/auth/register` | No | 30/min (IP) | Returns access + refresh token |
+| POST | `/auth/login` | No | 10/min (email + IP) and 100/min (IP) | Returns access + refresh token |
+| POST | `/auth/refresh` | No (token in body) | 300/min (IP, shared with logout) | New access token |
+| POST | `/auth/logout` | No (token in body) | 300/min (IP, shared with refresh) | Deletes refresh token |
 | PUT | `/location` | Yes | 30/min | Updates location |
 | GET | `/nearby` | Yes | 30/min | Paginated, cached, bucketed; hides blocked and locations over 24 h old; 403 if you are hidden; `is_connected`; LinkedIn for connections only |
 | GET | `/visibility` | Yes | — | `{visible}` |
@@ -225,7 +260,7 @@ PostgreSQL + PostGIS, Redis (`go-redis/v9`), JWT (`golang-jwt`), `godotenv`,
 - ✅ **Connection state machine** (Day 9; plus optimistic locking and cache invalidation)
 - ✅ **WebSocket real-time** (Day 10; plus idempotent sends and row locking)
 - ✅ **Async background jobs** (Day 12) · ✅ **Observability basics** (Day 12)
-- ⬜ Containerized cloud deployment
+- ✅ **Containerized cloud deployment** (Day 13; plus HTTPS and trusted proxies)
 
 ---
 
@@ -237,8 +272,8 @@ PostgreSQL + PostGIS, Redis (`go-redis/v9`), JWT (`golang-jwt`), `godotenv`,
 | 10 | WebSocket hub, authenticated socket, saving and sending 1:1 messages (connections only, text only) | ✅ Done |
 | 11 | Chat history pagination, live read receipts, chat list with unread counts, message rate limit | ✅ Done |
 | 12 | Cleanup worker, 24-hour location rule, structured logs, request IDs, visibility switch, graceful shutdown | ✅ Done |
-| 13 | Docker, docker-compose, Railway deployment | Next |
-| 14–15 | Minimal frontend (login, nearby, connections, chat) in plain HTML/CSS/JS | — |
+| 13 | Docker Compose, checked settings, new login limits, AWS Lightsail, domain and HTTPS | ✅ Done |
+| 14–15 | Minimal frontend (login, nearby, connections, chat) in plain HTML/CSS/JS | Next |
 | 16 | Google OAuth | — |
 | 17 | README, architecture diagram, updated resume bullets | — |
 
@@ -248,13 +283,14 @@ indicators, online/offline presence, group chat, multi-server chat via Redis pub
 
 **Kept:** Google OAuth (Day 16).
 
-**Open issue, fix before deployment (Day 13):** `/auth/*` is limited to 10/min per IP. If
-campus Wi-Fi puts many users behind one address, they share that limit, and sockets now
-need a token refresh every 15 minutes.
+**Hosting decision (18 Dec 2026, replaces Azure):** AWS Lightsail on the AWS free plan. $12/month,
+about $72 of the $100 credit over six months. Lightsail over EC2 for its flat price on a
+single server. Everything runs in Docker Compose, so it can move to another host.
 
-**Also needed for Day 13:** the server exits if there is no `.env` file, the port (`8080`) and
-`sslmode=disable` are hard-coded, trusted proxies must be set for Railway (or every user
-shares one IP), and Gin should run in release mode.
+**⚠️ Deadline:** the AWS free plan ends around **18 June 2027**. AWS then closes the account and
+the app goes offline. By 1 June, upgrade to the paid plan or move to another host.
+
+**Not done yet:** there are no database backups. Add them before real users join.
 
 **Known, not fixed:** login answers faster for an unknown email than for a wrong password
 (no bcrypt check), so timing can reveal whether an email is registered.
@@ -284,3 +320,6 @@ shares one IP), and Gin should run in release mode.
 18. **Enforce time rules in the query; use the worker only to remove data.** A late worker must never change behaviour.
 19. **Logs are a place data leaks.** Log route patterns, never URLs, and never query values.
 20. **Only "not found" means not found.** Any other database error is a 500, logged with its cause.
+21. **Refuse to start with unsafe settings.** A missing secret should stop the server, not weaken it quietly.
+22. **Trust forwarded IPs only from your own proxy.** Trust everyone and limits can be dodged; trust no one and all users share one.
+23. **Expose one container.** Everything else stays on the private network.
