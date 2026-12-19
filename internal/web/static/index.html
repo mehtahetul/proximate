@@ -14,9 +14,10 @@
 <!-- Logged out -->
 <main id="login" class="login" hidden>
   <div class="brand"><img src="/icon.svg" alt="">Proximate</div>
-  <h1>See who's <em>nearby</em>.</h1>
+  <div id="login-radar" class="radar"></div>
+  <h1>See who's nearby</h1>
   <p class="sub">Meet the people working around you. They see roughly how far away you are, never where.</p>
-  <form id="login-form" class="paper">
+  <form id="login-form">
     <label>Email <input name="email" type="email" autocomplete="username" required></label>
     <label>Password <input name="password" type="password" autocomplete="current-password" minlength="6" maxlength="72" required></label>
     <label class="tick"><input name="remember" type="checkbox"> Keep me logged in for 30 days</label>
@@ -41,39 +42,30 @@
     </button>
   </aside>
 
-  <main class="paper">
-    <section id="nearby" hidden>
+  <main>
+    <section id="nearby" class="fresh" hidden>
       <header class="top">
         <div>
-          <p id="date" class="label"></p>
-          <h1>Good <em id="time-of-day"></em>, <span id="first-name"></span>.</h1>
+          <h1 id="headline">Who's around you?</h1>
           <p id="summary" class="sub">Your location is read only when you look around.</p>
+          <div class="finder">
+            <div id="distances" class="distances">
+              <button value="500">500 m</button>
+              <button value="1000">1 km</button>
+              <button value="5000">5 km</button>
+            </div>
+            <button id="look" class="button">Look around</button>
+          </div>
         </div>
-        <div id="ring" class="ring"><b id="count">–</b><small>nearby</small></div>
+        <div id="radar" class="radar"></div>
       </header>
-
-      <div class="finder">
-        <span class="sub">Look within</span>
-        <div id="distances" class="distances">
-          <button value="500">500 m</button>
-          <button value="1000">1 km</button>
-          <button value="5000">5 km</button>
-        </div>
-        <button id="look" class="button">Look around</button>
-      </div>
 
       <div id="people"></div>
       <button id="more" class="button quiet" hidden>Show more people</button>
-      <div id="empty" class="empty" hidden>
-        <div class="star">✦</div>
-        <h2>Nobody here yet</h2>
-        <p>People are listed for 24 hours after they last looked around.</p>
-      </div>
     </section>
 
     <section id="you" hidden>
-      <p class="label">Your profile</p>
-      <h1>This is <em>you</em>.</h1>
+      <h1>Your profile</h1>
       <p class="sub">People nearby see this. Only your connections see your LinkedIn.</p>
       <form id="profile-form">
         <label>Name <input name="name" maxlength="100" required></label>

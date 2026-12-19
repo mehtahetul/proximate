@@ -159,13 +159,13 @@ get("logout").onclick = function () {
 // lookAround is the only thing that reads the device's location. It runs
 // when someone taps Nearby or "Look around", never by itself.
 async function lookAround() {
-  get("ring").classList.add("busy");
+  get("radar").classList.add("busy");
   try {
     position = await findPosition();
     await loadPeople();
     await api("PUT", "/location", { latitude: position.latitude, longitude: position.longitude });
   } finally {
-    get("ring").classList.remove("busy");
+    get("radar").classList.remove("busy");
   }
 }
 
@@ -195,21 +195,51 @@ async function loadMorePeople() {
   drawPeople();
 }
 
+// The distances the server reports, closest first. The position in this list
+// picks the colour, from warm (close) to cool (far): see .group-0 to .group-4
+// in style.css.
+const DISTANCES = ["Within 100 m", "100 to 250 m", "250 to 500 m", "500 m to 1 km", "Over 1 km"];
+
 function drawPeople() {
-  const list = get("people");
-  list.replaceChildren();
-  let distance = "";
-  for (const person of people) { // closest first, so each group stays together
-    if (person.distance_bucket !== distance) {
-      distance = person.distance_bucket;
-      list.append(make("h2", "label", distance));
-    }
-    list.append(drawPerson(person));
-  }
-  get("count").textContent = people.length + (nextCursor ? "+" : "");
-  get("summary").textContent = people.length ? "Closest first. Distances are approximate." : "";
+  get("nearby").classList.remove("fresh"); // the radar moves up to make room
+  get("people").replaceChildren();
+  DISTANCES.forEach(function (distance, number) {
+    const group = people.filter((person) => person.distance_bucket === distance);
+    if (group.length === 0) return;
+    const cards = make("div", "cards");
+    cards.append(...group.map(drawPerson));
+    const section = make("section", "group-" + number);
+    section.append(make("h2", "distance", distance), cards);
+    get("people").append(section);
+  });
+
+  const count = people.length + (nextCursor ? "+" : "");
+  get("headline").textContent =
+    people.length === 0 ? "Nobody nearby yet" :
+    people.length === 1 ? "1 person near you" : count + " people near you";
+  get("summary").textContent = people.length
+    ? "Rings show how far, not which way. Distances are approximate."
+    : "People are listed for 24 hours after they last looked around.";
   get("more").hidden = nextCursor === "";
-  get("empty").hidden = people.length > 0;
+  drawRadar(get("radar"), people.map((person) => DISTANCES.indexOf(person.distance_bucket)));
+}
+
+// drawRadar puts one dot per person on the radar. `groups` is a list of
+// distance groups, where 0 is the closest and sits on the inner ring. Dots
+// are spread evenly round their ring, because we don't know anyone's direction.
+function drawRadar(radar, groups) {
+  radar.replaceChildren(make("span", "centre"));
+  for (let group = 0; group < DISTANCES.length; group++) {
+    const dots = groups.filter((g) => g === group).length;
+    for (let i = 0; i < dots; i++) {
+      const angle = group * 2 + (2 * Math.PI * i) / dots;
+      const radius = 9 + group * 9; // percent of the radar's width
+      const dot = make("span", "dot group-" + group);
+      dot.style.left = 50 + radius * Math.cos(angle) + "%";
+      dot.style.top = 50 + radius * Math.sin(angle) + "%";
+      radar.append(dot);
+    }
+  }
 }
 
 // What each status from the server is called, and which buttons it gets.
@@ -224,6 +254,7 @@ const BUTTONS = {
   pending_incoming: [["Accept", "/accept"], ["Decline", "/decline"]],
   connected: [],
 };
+const BUTTON_STYLES = { Connect: "soft", Accept: "", Decline: "quiet", Cancel: "quiet" };
 
 function drawPerson(person) {
   const status = person.connection_status;
@@ -247,22 +278,17 @@ function drawPerson(person) {
 
   const buttons = make("div", "buttons");
   for (const [name, path] of BUTTONS[status]) {
-    const button = make("button", name === "Accept" ? "button" : "button quiet", name);
+    const button = make("button", "button " + BUTTON_STYLES[name], name);
     button.onclick = () => attempt(button, () => changeConnection(person, path));
     buttons.append(button);
   }
 
-  const row = make("article", "person");
-  row.append(drawAvatar(person), about, buttons);
-  return row;
-}
-
-// Initials on a colour picked from the user's ID, so it never changes.
-function drawAvatar(person) {
   const words = person.name.split(" ");
   const initials = words[0][0] + (words.length > 1 ? words[words.length - 1][0] : "");
-  const colour = parseInt(person.id[0], 16) % 6;
-  return make("div", "avatar colour-" + colour, initials.toUpperCase());
+
+  const card = make("article", "person");
+  card.append(make("div", "avatar", initials.toUpperCase()), about, buttons);
+  return card;
 }
 
 async function changeConnection(person, path) {
@@ -312,7 +338,6 @@ function drawProfile(profile) {
   const form = get("profile-form");
   for (const field of PROFILE_FIELDS) form.elements[field].value = profile[field] || "";
   form.elements.skills.value = (profile.skills || []).join(", ");
-  get("first-name").textContent = profile.name.split(" ")[0];
 }
 
 get("profile-form").onsubmit = function (event) {
@@ -351,7 +376,7 @@ get("visible").onchange = function () {
   });
 };
 
-// ── Theme, date and greeting ────────────────────────────────────────────────
+// ── Theme ───────────────────────────────────────────────────────────────────
 
 get("theme").onclick = function () {
   const page = document.documentElement;
@@ -359,10 +384,9 @@ get("theme").onclick = function () {
   localStorage.setItem("theme", page.dataset.theme);
 };
 
-const now = new Date();
-const hour = now.getHours();
-get("date").textContent = now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
-get("time-of-day").textContent = hour >= 5 && hour < 12 ? "morning" : hour >= 12 && hour < 17 ? "afternoon" : "evening";
+// ── Go ──────────────────────────────────────────────────────────────────────
 
 chooseDistance(1000);
+drawRadar(get("radar"), []);
+drawRadar(get("login-radar"), [0, 1, 1, 2, 2, 3, 3, 3, 4, 4, 4]); // decoration
 start();
