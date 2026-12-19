@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/mehtahetul/proximate/internal/cache"
+	"github.com/mehtahetul/proximate/internal/connection"
 	"github.com/mehtahetul/proximate/internal/db"
 	"github.com/mehtahetul/proximate/internal/models"
 	"github.com/mehtahetul/proximate/internal/pagination"
@@ -21,6 +22,11 @@ const (
 	defaultPageSize = 20
 	maxPageSize     = 50
 )
+
+// allowedRadii are the only searches /nearby accepts, in metres. With a free
+// choice, anyone could try 61 m, then 62 m, until a person appears, and so
+// learn their exact distance.
+var allowedRadii = map[string]float64{"500": 500, "1000": 1000, "5000": 5000}
 
 // NearbyResponse is the shape returned by GET /nearby. Kept separate from
 // models.NearbyUser (which represents a single row) so the "page of
@@ -45,7 +51,8 @@ type NearbyUserResponse struct {
 	LinkedInURL     string    `json:"linkedin_url,omitempty"`
 	ProfilePhotoURL string    `json:"profile_photo_url,omitempty"`
 	DistanceBucket  string    `json:"distance_bucket"`
-	IsConnected     bool      `json:"is_connected"`
+	// How the viewer and this person are related, from the viewer's side.
+	ConnectionStatus connection.View `json:"connection_status"`
 }
 
 // UpdateLocation — PUT /location
@@ -72,19 +79,19 @@ func UpdateLocation(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "location updated"})
 }
 
-// GetNearby — GET /nearby?radius=500
-// GetNearby — GET /nearby?radius=500&lat=12.34&lng=56.78
+// GetNearby — GET /nearby?radius=1000&lat=12.34&lng=56.78
 func GetNearby(c *gin.Context) {
 	userID := c.MustGet("user_id").(string)
-
-	radiusStr := c.DefaultQuery("radius", "500")
-	radius, err := strconv.ParseFloat(radiusStr, 64)
-	if err != nil || radius <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid radius"})
+	viewerID, err := uuid.Parse(userID)
+	if err != nil {
+		serverError(c, "invalid user id in token", err)
 		return
 	}
-	if radius > 50000 {
-		radius = 50000
+
+	radius, ok := allowedRadii[c.DefaultQuery("radius", "1000")]
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "radius must be 500, 1000 or 5000"})
+		return
 	}
 
 	latStr := c.Query("lat")
@@ -119,11 +126,14 @@ func GetNearby(c *gin.Context) {
 		limit = maxPageSize
 	}
 
+	// The cache key names this exact search: who, where and how far.
+	cacheKey := cache.NearbyKey(userID, lat, lng, radius)
+
 	// A cursor marks "the last item the client already saw." If absent,
 	// this is the first page — there is nothing to skip.
 	var cursor *pagination.NearbyCursor
 	if cursorStr := c.Query("cursor"); cursorStr != "" {
-		decoded, err := pagination.DecodeCursor(cursorStr)
+		decoded, err := pagination.DecodeCursor(cursorStr, cacheKey)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid cursor"})
 			return
@@ -145,7 +155,6 @@ func GetNearby(c *gin.Context) {
 	// same consistent snapshot — see repository/user.go comment for why
 	// per-page cache keys would reintroduce the skip/duplicate problem
 	// cursors exist to solve.
-	cacheKey := cache.NearbyKey(userID, lat, lng, radius)
 	var allUsers []models.NearbyUser
 	cacheHit := false
 
@@ -181,30 +190,32 @@ func GetNearby(c *gin.Context) {
 	}
 
 	// --- Paginate in Go: find where the cursor leaves off, then slice ---
-	page, nextCursor, hasMore := paginateNearby(allUsers, cursor, limit)
+	page, nextCursor, hasMore := paginateNearby(allUsers, cursor, limit, cacheKey)
 
 	// Convert each internal NearbyUser (exact distance, used for sort/cursor)
 	// into the client-facing shape (bucketed distance) at the last moment —
 	// cache, sort, and pagination logic above never see the bucket.
 	responseUsers := make([]NearbyUserResponse, len(page))
 	for i, u := range page {
+		// ViewFor hides a silent decline: its sender still sees "pending".
+		status := connection.ViewFor(connection.State{Status: u.ConnStatus, ActorID: u.ConnActorID}, viewerID)
 		// LinkedIn is a connections-only field: same "decide at the
 		// response boundary" rule as distance bucketing.
 		linkedIn := ""
-		if u.IsConnected {
+		if status == connection.ViewConnected {
 			linkedIn = u.LinkedInURL
 		}
 		responseUsers[i] = NearbyUserResponse{
-			ID:              u.ID,
-			Name:            u.Name,
-			Headline:        u.Headline,
-			CompanyName:     u.CompanyName,
-			Bio:             u.Bio,
-			Skills:          u.Skills,
-			LinkedInURL:     linkedIn,
-			ProfilePhotoURL: u.ProfilePhotoURL,
-			DistanceBucket:  models.BucketDistance(u.DistanceMetres),
-			IsConnected:     u.IsConnected,
+			ID:               u.ID,
+			Name:             u.Name,
+			Headline:         u.Headline,
+			CompanyName:      u.CompanyName,
+			Bio:              u.Bio,
+			Skills:           u.Skills,
+			LinkedInURL:      linkedIn,
+			ProfilePhotoURL:  u.ProfilePhotoURL,
+			DistanceBucket:   models.BucketDistance(u.DistanceMetres),
+			ConnectionStatus: status,
 		}
 	}
 
@@ -220,7 +231,7 @@ func GetNearby(c *gin.Context) {
 // ascending, then user ID as tiebreak) list of nearby users. Returns the
 // page, the cursor to fetch the next page (empty string if there isn't
 // one), and whether more results exist beyond this page.
-func paginateNearby(all []models.NearbyUser, cursor *pagination.NearbyCursor, limit int) ([]models.NearbyUser, string, bool) {
+func paginateNearby(all []models.NearbyUser, cursor *pagination.NearbyCursor, limit int, search string) ([]models.NearbyUser, string, bool) {
 	startIdx := 0
 
 	if cursor != nil {
@@ -259,7 +270,7 @@ func paginateNearby(all []models.NearbyUser, cursor *pagination.NearbyCursor, li
 		encoded, err := pagination.EncodeCursor(pagination.NearbyCursor{
 			DistanceMetres: last.DistanceMetres,
 			UserID:         last.ID,
-		})
+		}, search)
 		if err == nil {
 			nextCursor = encoded
 		}

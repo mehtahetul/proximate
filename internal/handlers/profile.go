@@ -1,9 +1,8 @@
 package handlers
 
 import (
-	"net/http"
-
 	"errors"
+	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -11,6 +10,7 @@ import (
 	"github.com/mehtahetul/proximate/internal/connection"
 	"github.com/mehtahetul/proximate/internal/db"
 	"github.com/mehtahetul/proximate/internal/models"
+	profilerules "github.com/mehtahetul/proximate/internal/profile"
 	"github.com/mehtahetul/proximate/internal/repository"
 	"gorm.io/gorm"
 )
@@ -18,13 +18,12 @@ import (
 // ── Create Profile ───────────────────────────────────────────────────────────
 
 type CreateProfileRequest struct {
-	Name            string   `json:"name" binding:"required"`
-	Headline        string   `json:"headline" binding:"required"`
-	CompanyName     string   `json:"company_name" binding:"required"`
-	Bio             string   `json:"bio"`
-	Skills          []string `json:"skills"`
-	LinkedInURL     string   `json:"linkedin_url"`
-	ProfilePhotoURL string   `json:"profile_photo_url"`
+	Name        string   `json:"name"`
+	Headline    string   `json:"headline"`
+	CompanyName string   `json:"company_name"`
+	Bio         string   `json:"bio"`
+	Skills      []string `json:"skills"`
+	LinkedInURL string   `json:"linkedin_url"`
 }
 
 func CreateProfile(c *gin.Context) {
@@ -41,30 +40,26 @@ func CreateProfile(c *gin.Context) {
 		return
 	}
 
-	// Check if a profile already exists for this user — POST must fail if so
-	var existing models.Profile
-	err = db.DB.Where("user_id = ?", userID).First(&existing).Error
-	if err == nil {
+	profile := models.Profile{
+		UserID:      userID,
+		Name:        req.Name,
+		Headline:    req.Headline,
+		CompanyName: req.CompanyName,
+		Bio:         req.Bio,
+		Skills:      pq.StringArray(req.Skills),
+		LinkedInURL: req.LinkedInURL,
+	}
+
+	if err := profilerules.Clean(&profile); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	// UNIQUE (user_id) is what rejects a second profile.
+	if err := db.DB.Create(&profile).Error; errors.Is(err, gorm.ErrDuplicatedKey) {
 		c.JSON(http.StatusConflict, gin.H{"error": "profile already exists"})
 		return
-	}
-	if err != gorm.ErrRecordNotFound {
-		serverError(c, "could not check existing profile", err)
-		return
-	}
-
-	profile := models.Profile{
-		UserID:          userID,
-		Name:            req.Name,
-		Headline:        req.Headline,
-		CompanyName:     req.CompanyName,
-		Bio:             req.Bio,
-		Skills:          pq.StringArray(req.Skills),
-		LinkedInURL:     req.LinkedInURL,
-		ProfilePhotoURL: req.ProfilePhotoURL,
-	}
-
-	if err := db.DB.Create(&profile).Error; err != nil {
+	} else if err != nil {
 		serverError(c, "could not create profile", err)
 		return
 	}
@@ -76,13 +71,12 @@ func CreateProfile(c *gin.Context) {
 
 // Pointer fields let us distinguish "not sent" (nil) from "sent as empty" (&"").
 type UpdateProfileRequest struct {
-	Name            *string   `json:"name"`
-	Headline        *string   `json:"headline"`
-	CompanyName     *string   `json:"company_name"`
-	Bio             *string   `json:"bio"`
-	Skills          *[]string `json:"skills"`
-	LinkedInURL     *string   `json:"linkedin_url"`
-	ProfilePhotoURL *string   `json:"profile_photo_url"`
+	Name        *string   `json:"name"`
+	Headline    *string   `json:"headline"`
+	CompanyName *string   `json:"company_name"`
+	Bio         *string   `json:"bio"`
+	Skills      *[]string `json:"skills"`
+	LinkedInURL *string   `json:"linkedin_url"`
 }
 
 func UpdateProfile(c *gin.Context) {
@@ -108,38 +102,36 @@ func UpdateProfile(c *gin.Context) {
 		return
 	}
 
-	// Only apply fields that were actually sent in the request
-	updates := map[string]interface{}{}
+	// Only change fields that were actually sent in the request
 	if req.Name != nil {
-		updates["name"] = *req.Name
+		profile.Name = *req.Name
 	}
 	if req.Headline != nil {
-		updates["headline"] = *req.Headline
+		profile.Headline = *req.Headline
 	}
 	if req.CompanyName != nil {
-		updates["company_name"] = *req.CompanyName
+		profile.CompanyName = *req.CompanyName
 	}
 	if req.Bio != nil {
-		updates["bio"] = *req.Bio
+		profile.Bio = *req.Bio
 	}
 	if req.Skills != nil {
-		updates["skills"] = pq.StringArray(*req.Skills)
+		profile.Skills = pq.StringArray(*req.Skills)
 	}
 	if req.LinkedInURL != nil {
-		updates["linkedin_url"] = *req.LinkedInURL
+		profile.LinkedInURL = *req.LinkedInURL
 	}
-	if req.ProfilePhotoURL != nil {
-		updates["profile_photo_url"] = *req.ProfilePhotoURL
-	}
-	updates["updated_at"] = gorm.Expr("NOW()")
 
-	if err := db.DB.Model(&profile).Updates(updates).Error; err != nil {
+	// Check the whole result, so an edit can't leave a profile that could
+	// never have been created.
+	if err := profilerules.Clean(&profile); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err := db.DB.Save(&profile).Error; err != nil { // also sets updated_at
 		serverError(c, "could not update profile", err)
 		return
 	}
-
-	// Re-fetch to return the fresh state
-	db.DB.Where("user_id = ?", userID).First(&profile)
 	c.JSON(http.StatusOK, profile)
 }
 

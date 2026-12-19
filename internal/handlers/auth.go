@@ -2,13 +2,12 @@ package handlers
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"net/http"
 	"os"
 	"time"
-
-	"crypto/sha256"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
@@ -20,23 +19,36 @@ import (
 	"gorm.io/gorm"
 )
 
+// How long someone stays logged in, counted from when they log in.
+const (
+	shortSession      = 24 * time.Hour
+	rememberedSession = 30 * 24 * time.Hour
+)
+
+// refreshCookie holds the refresh token in the browser.
+const refreshCookie = "refresh_token"
+
 // ── Register ────────────────────────────────────────────────────────────────
 
 type RegisterRequest struct {
-	Email    string `json:"email" binding:"required,email"`
+	Email    string `json:"email" binding:"required,email,max=255"`
 	Password string `json:"password" binding:"required,min=6"`
+	Remember bool   `json:"remember"`
 }
 
 func Register(c *gin.Context) {
 	var req RegisterRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "enter a valid email and a password of at least 6 characters"})
 		return
 	}
 
 	// Hash the password — never store plaintext
 	hashed, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
-	if err != nil {
+	if errors.Is(err, bcrypt.ErrPasswordTooLong) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "password is too long, use 72 characters or fewer"})
+		return
+	} else if err != nil {
 		serverError(c, "could not hash password", err)
 		return
 	}
@@ -55,23 +67,7 @@ func Register(c *gin.Context) {
 		return
 	}
 
-	token, err := generateJWT(user.ID.String())
-	if err != nil {
-		serverError(c, "could not generate token", err)
-		return
-	}
-
-	refreshToken, err := generateRefreshToken(user.ID.String())
-	if err != nil {
-		serverError(c, "could not generate refresh token", err)
-		return
-	}
-
-	c.JSON(http.StatusCreated, gin.H{
-		"access_token":  token,
-		"refresh_token": refreshToken,
-		"user":          user,
-	})
+	startSession(c, http.StatusCreated, user, req.Remember)
 }
 
 // ── Login ────────────────────────────────────────────────────────────────────
@@ -79,6 +75,7 @@ func Register(c *gin.Context) {
 type LoginRequest struct {
 	Email    string `json:"email" binding:"required,email"`
 	Password string `json:"password" binding:"required"`
+	Remember bool   `json:"remember"`
 }
 
 // loginsPerMinute is per email and IP address together.
@@ -87,7 +84,7 @@ const loginsPerMinute = 10
 func Login(c *gin.Context) {
 	var req LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "enter your email and password"})
 		return
 	}
 
@@ -115,26 +112,50 @@ func Login(c *gin.Context) {
 		return
 	}
 
-	token, err := generateJWT(user.ID.String())
+	startSession(c, http.StatusOK, user, req.Remember)
+}
+
+// ── Sessions ─────────────────────────────────────────────────────────────────
+
+// startSession logs the user in. The short-lived access token goes to the
+// page's JavaScript. The refresh token goes into a cookie JavaScript can't
+// read, so a script injected into the page can't steal the session.
+func startSession(c *gin.Context, status int, user models.User, remember bool) {
+	lifetime := shortSession
+	if remember {
+		lifetime = rememberedSession
+	}
+
+	accessToken, err := generateJWT(user.ID.String())
 	if err != nil {
 		serverError(c, "could not generate token", err)
 		return
 	}
-
-	refreshToken, err := generateRefreshToken(user.ID.String())
+	refreshToken, err := createRefreshToken(user.ID, lifetime)
 	if err != nil {
 		serverError(c, "could not generate refresh token", err)
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"access_token":  token,
-		"refresh_token": refreshToken,
-		"user":          user,
-	})
+	setRefreshCookie(c, refreshToken, lifetime)
+	c.JSON(status, gin.H{"access_token": accessToken, "user": user})
 }
 
-// ── Helper ───────────────────────────────────────────────────────────────────
+// setRefreshCookie stores the token in the browser. A negative lifetime
+// deletes it.
+func setRefreshCookie(c *gin.Context, token string, lifetime time.Duration) {
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     refreshCookie,
+		Value:    token,
+		Path:     "/auth", // not sent with any other request
+		MaxAge:   int(lifetime.Seconds()),
+		HttpOnly: true,
+		// Caddy sets this header. Plain http://localhost has no HTTPS, and
+		// Safari drops Secure cookies there.
+		Secure:   c.GetHeader("X-Forwarded-Proto") == "https",
+		SameSite: http.SameSiteStrictMode, // never sent from another site
+	})
+}
 
 func generateJWT(userID string) (string, error) {
 	claims := jwt.MapClaims{
@@ -147,96 +168,60 @@ func generateJWT(userID string) (string, error) {
 	return token.SignedString([]byte(os.Getenv("JWT_SECRET")))
 }
 
-// generateRefreshToken creates a cryptographically random token string
-// and stores it in the DB tied to the given userID
-func generateRefreshToken(userID string) (string, error) {
-	// Generate 32 random bytes and hex-encode them → 64 character string
-	// This is NOT a JWT — it's just a random unguessable string
+// createRefreshToken stores and returns a random 64-character string. It is
+// not a JWT: the database row is what makes it valid, so logging out can
+// delete it.
+func createRefreshToken(userID uuid.UUID, lifetime time.Duration) (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
-	tokenString := hex.EncodeToString(b)
-
-	// Parse userID string back to uuid.UUID for the model
-	uid, err := uuid.Parse(userID)
-	if err != nil {
-		return "", err
-	}
-
-	refreshToken := models.RefreshToken{
-		UserID:    uid,
-		Token:     tokenString,
-		ExpiresAt: time.Now().Add(7 * 24 * time.Hour), // 7 days
-	}
-
-	if err := db.DB.Create(&refreshToken).Error; err != nil {
-		return "", err
-	}
-
-	return tokenString, nil
+	token := hex.EncodeToString(b)
+	return token, db.DB.Create(&models.RefreshToken{
+		UserID:    userID,
+		Token:     token,
+		ExpiresAt: time.Now().Add(lifetime),
+	}).Error
 }
 
 // Refresh — POST /auth/refresh
-type RefreshRequest struct {
-	RefreshToken string `json:"refresh_token" binding:"required"`
-}
-
+// Swaps the cookie for a new access token. The page calls this when it
+// loads, and whenever its access token has expired.
 func Refresh(c *gin.Context) {
-	var req RefreshRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	token, err := c.Cookie(refreshCookie)
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "not logged in"})
 		return
 	}
 
-	// Look up the refresh token in DB
 	var rt models.RefreshToken
-	if err := db.DB.Where("token = ?", req.RefreshToken).First(&rt).Error; errors.Is(err, gorm.ErrRecordNotFound) {
-		// Token not found — either never existed or already deleted (logged out)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid refresh token"})
+	err = db.DB.Where("token = ? AND expires_at > NOW()", token).First(&rt).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		setRefreshCookie(c, "", -time.Second)
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "session expired, please log in again"})
 		return
 	} else if err != nil {
 		serverError(c, "could not refresh session", err)
 		return
 	}
 
-	// Check expiry manually — belt and suspenders
-	if time.Now().After(rt.ExpiresAt) {
-		// Clean up expired token
-		db.DB.Delete(&rt)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "refresh token expired"})
-		return
-	}
-
-	// Issue a new access token
-	newAccessToken, err := generateJWT(rt.UserID.String())
+	accessToken, err := generateJWT(rt.UserID.String())
 	if err != nil {
 		serverError(c, "could not generate token", err)
 		return
 	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"access_token": newAccessToken,
-	})
+	c.JSON(http.StatusOK, gin.H{"access_token": accessToken})
 }
 
 // Logout — POST /auth/logout
-type LogoutRequest struct {
-	RefreshToken string `json:"refresh_token" binding:"required"`
-}
-
 func Logout(c *gin.Context) {
-	var req LogoutRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
+	if token, err := c.Cookie(refreshCookie); err == nil {
+		// Deleting the row ends the session, even if the cookie was copied.
+		if err := db.DB.Where("token = ?", token).Delete(&models.RefreshToken{}).Error; err != nil {
+			serverError(c, "could not log out", err)
+			return
+		}
 	}
-
-	// Delete the refresh token — this kills the session
-	if err := db.DB.Where("token = ?", req.RefreshToken).Delete(&models.RefreshToken{}).Error; err != nil {
-		serverError(c, "could not log out", err)
-		return
-	}
-
+	setRefreshCookie(c, "", -time.Second)
 	c.JSON(http.StatusOK, gin.H{"message": "logged out"})
 }

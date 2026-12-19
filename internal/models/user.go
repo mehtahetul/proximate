@@ -5,6 +5,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lib/pq"
+	"github.com/mehtahetul/proximate/internal/connection"
 )
 
 // this struct is basically saying "Hey GORM, whenever you interact with the users table,
@@ -21,8 +22,8 @@ type User struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// NearbyUser is what we return to clients from the /nearby endpoint.
-// Intentionally minimal — no email, no exact coordinates.
+// NearbyUser is one row of a /nearby search, as cached. The handler turns it
+// into what clients see: no exact distance and no raw connection status.
 type NearbyUser struct {
 	ID              uuid.UUID      `json:"id"`
 	Name            string         `json:"name"`
@@ -33,7 +34,9 @@ type NearbyUser struct {
 	LinkedInURL     string         `json:"linkedin_url,omitempty" gorm:"column:linkedin_url"`
 	ProfilePhotoURL string         `json:"profile_photo_url,omitempty"`
 	DistanceMetres  float64        `json:"distance_metres"`
-	IsConnected     bool           `json:"is_connected"`
+	// The pair's row in connections, if any: its status and who acted last.
+	ConnStatus  connection.Status `json:"conn_status" gorm:"column:conn_status"`
+	ConnActorID uuid.UUID         `json:"conn_actor_id" gorm:"column:conn_actor_id"`
 }
 
 type RefreshToken struct {

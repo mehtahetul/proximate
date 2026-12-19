@@ -1,11 +1,19 @@
 package repository
 
 import (
+	"math"
+
 	"github.com/mehtahetul/proximate/internal/models"
 	"gorm.io/gorm"
 )
 
-// UpdateLocation stores a user's current position as a PostGIS point.
+// roundToGrid keeps 3 decimals of a coordinate: a grid of about 110 m.
+func roundToGrid(degrees float64) float64 {
+	return math.Round(degrees*1000) / 1000
+}
+
+// UpdateLocation stores roughly where a user is, as a PostGIS point. The
+// exact position is never saved, so no query, bug or leak can reveal it.
 // Note the argument order: ST_MakePoint takes (longitude, latitude) —
 // x before y — the reverse of how people usually say coordinates.
 func UpdateLocation(db *gorm.DB, userID string, lat, lng float64) error {
@@ -15,7 +23,7 @@ func UpdateLocation(db *gorm.DB, userID string, lat, lng float64) error {
 			location_updated_at = NOW(),
 		    updated_at = NOW()
 		WHERE id = ?
-	`, lng, lat, userID).Error
+	`, roundToGrid(lng), roundToGrid(lat), userID).Error
 }
 
 // FindNearby returns users within radiusMetres of the given point.
@@ -39,9 +47,10 @@ func FindNearby(db *gorm.DB, lat, lng float64, radiusMetres float64, excludeUser
 				u.location,
 				ST_SetSRID(ST_MakePoint(@lng, @lat), 4326)::geography
 			) AS distance_metres,
-			-- No row for the pair means c.status is NULL; COALESCE turns
-			-- that NULL into false so it scans cleanly into a Go bool.
-			COALESCE(c.status = 'ACCEPTED', false) AS is_connected
+			-- No row for the pair means NULLs. Replace them with Go's zero
+			-- values, which the connection package reads as "no row yet".
+			COALESCE(c.status, '') AS conn_status,
+			COALESCE(c.actor_id, '00000000-0000-0000-0000-000000000000') AS conn_actor_id
 		FROM users u
 		INNER JOIN profiles p ON p.user_id = u.id
 		-- The pair row between the searcher and this user, if any. LEAST/

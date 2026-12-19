@@ -15,7 +15,7 @@ func RegisterRoutes(r *gin.Engine) {
 	})
 
 	// Public routes
-	auth := r.Group("/auth")
+	auth := r.Group("/auth", middleware.SameOrigin)
 	// These count per IP, and a whole campus can share one, so they are
 	// loose. Login has a second, strict limit per account in its handler.
 	{

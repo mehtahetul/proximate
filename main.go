@@ -17,6 +17,7 @@ import (
 	"github.com/mehtahetul/proximate/internal/handlers"
 	"github.com/mehtahetul/proximate/internal/middleware"
 	"github.com/mehtahetul/proximate/internal/routes"
+	"github.com/mehtahetul/proximate/internal/web"
 	"github.com/mehtahetul/proximate/internal/worker"
 )
 
@@ -64,6 +65,10 @@ func run() error {
 		return fmt.Errorf("configure trusted proxies: %w", err)
 	}
 	routes.RegisterRoutes(r)
+
+	if err := web.Register(r); err != nil {
+		return fmt.Errorf("load frontend: %w", err)
+	}
 
 	// ctx is cancelled by Ctrl+C, or by the SIGTERM a host sends on redeploy.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

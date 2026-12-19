@@ -1,19 +1,18 @@
 package models
 
-// BucketDistance converts an exact distance in metres into a coarse,
-// human-friendly label shown to clients. The exact float is never exposed —
-// only used internally for sorting and cursor pagination.
+// BucketDistance turns an exact distance in metres into the range shown to
+// clients. The exact number never leaves the server.
 func BucketDistance(metres float64) string {
 	switch {
 	case metres <= 100:
-		return "📍 Very Close (0–100 m)"
+		return "Within 100 m"
 	case metres <= 250:
-		return "🚶 Short Walk (100–250 m)"
+		return "100 to 250 m"
 	case metres <= 500:
-		return "🚶‍♂️ Nearby (250–500 m)"
+		return "250 to 500 m"
 	case metres <= 1000:
-		return "🏙️ Within 1 km (500 m–1 km)"
+		return "500 m to 1 km"
 	default:
-		return "📡 Over 1 km (1 km+)"
+		return "Over 1 km"
 	}
 }
