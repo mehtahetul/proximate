@@ -201,5 +201,17 @@ func GetProfileByID(c *gin.Context) {
 		profile.LinkedInURL = ""
 	}
 
-	c.JSON(http.StatusOK, profile)
+	status := connection.ViewNone
+	if conn != nil {
+		status = connection.ViewFor(conn.State(), viewerID)
+	}
+	c.JSON(http.StatusOK, ProfileResponse{Profile: profile, ConnectionStatus: status})
+}
+
+// ProfileResponse is someone else's profile plus how you two are connected,
+// so the app can show the right buttons without a second request. The
+// embedded Profile's fields appear at the top level of the JSON.
+type ProfileResponse struct {
+	models.Profile
+	ConnectionStatus connection.View `json:"connection_status"`
 }

@@ -84,6 +84,7 @@ type outgoing struct {
 	With      *uuid.UUID      `json:"with,omitempty"`       // sent/message/read: the other person in the chat
 	Message   *models.Message `json:"message,omitempty"`    // sent/message
 	UpTo      int64           `json:"up_to,omitempty"`      // read: they have seen everything up to this ID
+	Status    string          `json:"status,omitempty"`     // connection: your new status with them
 	ClientID  string          `json:"client_id,omitempty"`  // error: which send failed
 	Error     string          `json:"error,omitempty"`
 }

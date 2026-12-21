@@ -129,7 +129,21 @@ func applyAction(c *gin.Context, action connection.Action) {
 	cache.InvalidateNearby(ctx, db.RedisClient, me.String())
 	cache.InvalidateNearby(ctx, db.RedisClient, other.String())
 
+	// Tell both people's open devices, unless that would give something away.
+	tellDevices(me, other, cur, next)
+	tellDevices(other, me, cur, next)
+
 	c.JSON(http.StatusOK, gin.H{"user_id": other, "status": connection.ViewFor(next, me)})
+}
+
+// tellDevices sends viewer's open devices their new status with `with`.
+// connection.Notice decides whether they may know; this only delivers.
+func tellDevices(viewer, with uuid.UUID, cur, next connection.State) {
+	view, ok := connection.Notice(cur, next, viewer)
+	if !ok {
+		return
+	}
+	hub.Deliver(viewer, encode(outgoing{Type: "connection", With: &with, Status: string(view)}), nil)
 }
 
 // GetConnectionStatus — GET /connections/:userId

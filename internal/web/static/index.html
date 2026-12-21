@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <title>Proximate</title>
   <link rel="icon" href="/icon.svg">
   <link rel="stylesheet" href="/style.css">
@@ -33,12 +33,16 @@
     <button id="nearby-tab" class="tab">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.2"/></svg>Nearby
     </button>
+    <button id="chats-tab" class="tab">
+      <svg viewBox="0 0 24 24"><path d="M20.5 11.5a8.5 8.5 0 0 1-12.3 7.6L3.5 20.5l1.4-4.4a8.5 8.5 0 1 1 15.6-4.6z"/></svg>Chats
+      <span class="badge" hidden></span>
+    </button>
+    <button id="connections-tab" class="tab">
+      <svg viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 19.5c.6-3.4 3.2-5.2 6.5-5.2s5.9 1.8 6.5 5.2M15.5 5.2a3.5 3.5 0 0 1 0 6.6M17.5 14.5c2.2.7 3.5 2.3 4 5"/></svg>People
+      <span class="badge" hidden></span>
+    </button>
     <button id="you-tab" class="tab">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="4"/><path d="M4.5 20c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/></svg>You
-    </button>
-    <button id="theme" class="tab">
-      <svg class="when-light" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg><span class="when-light">Dark</span>
-      <svg class="when-dark" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6L6 6M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4"/></svg><span class="when-dark">Light</span>
     </button>
   </aside>
 
@@ -64,6 +68,45 @@
       <button id="more" class="button quiet" hidden>Show more people</button>
     </section>
 
+        <section id="chats" hidden>
+      <div class="inbox">
+        <div class="chat-list">
+          <h1>Chats</h1>
+          <div id="chat-list"></div>
+          <p id="chats-empty" class="sub" hidden>No chats yet. Open People and message one of your connections.</p>
+        </div>
+
+        <div id="chat" class="chat" hidden>
+          <header class="chat-top">
+            <button id="chat-back" class="back" aria-label="Back to chats">
+              <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+            </button>
+            <button id="chat-who" class="who"></button>
+          </header>
+          <div id="messages" class="messages"></div>
+          <p id="chat-ended" class="ended" hidden>You're no longer connected. You can read this chat, but neither of you can send new messages.</p>
+          <form id="composer" class="composer">
+            <textarea id="draft" rows="1" placeholder="Message" aria-label="Message"></textarea>
+            <button id="send" class="send" aria-label="Send" disabled>
+              <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+            </button>
+          </form>
+          <p id="counter" class="counter" hidden></p>
+        </div>
+        <div class="no-chat"><p class="sub">Choose a chat to read it here.</p></div>
+      </div>
+    </section>
+
+    <section id="connections" hidden>
+      <h1>Your people</h1>
+      <p class="sub">Requests and connections. Tap anyone to see their profile.</p>
+      <div id="lists"></div>
+      <div id="lists-empty" class="empty" hidden>
+        <p class="sub">No requests or connections yet. Look around and connect with someone.</p>
+        <button id="go-nearby" class="button soft">Look around</button>
+      </div>
+    </section>
+
     <section id="you" hidden>
       <h1>Your profile</h1>
       <p class="sub">People nearby see this. Only your connections see your LinkedIn.</p>
@@ -78,11 +121,37 @@
       </form>
       <div id="settings" class="settings">
         <label class="tick"><input id="visible" type="checkbox"> Show me to people nearby</label>
+        <label class="tick"><input id="dark" type="checkbox"> Dark theme</label>
+        <div id="blocked-box" class="blocked" hidden>
+          <h2 class="label">Blocked</h2>
+          <p class="sub">They can't see you or message you. They aren't told.</p>
+          <div id="blocked-list"></div>
+        </div>
         <button id="logout" class="button quiet">Log out</button>
       </div>
     </section>
   </main>
 </div>
+
+<!-- Someone's full profile. On phones it slides up from the bottom. -->
+<dialog id="person" class="sheet">
+  <div id="person-body" class="sheet-body"></div>
+  <button id="person-close" class="close" aria-label="Close">
+    <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+  </button>
+</dialog>
+
+<!-- "Are you sure?" for blocking and removing -->
+<dialog id="confirm" class="sheet small">
+  <div class="sheet-body">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-text" class="sub"></p>
+    <div class="buttons across">
+      <button id="confirm-no" class="button quiet">Cancel</button>
+      <button id="confirm-yes" class="button danger"></button>
+    </div>
+  </div>
+</dialog>
 
 <p id="toast" class="toast" role="status"></p>
 
