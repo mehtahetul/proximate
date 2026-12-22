@@ -64,7 +64,11 @@ func run() error {
 	if err := r.SetTrustedProxies(cfg.TrustedProxies); err != nil {
 		return fmt.Errorf("configure trusted proxies: %w", err)
 	}
-	routes.RegisterRoutes(r)
+	var google *handlers.Google
+	if cfg.GoogleClientID != "" {
+		google = handlers.NewGoogle(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.PublicURL)
+	}
+	routes.RegisterRoutes(r, google)
 
 	if err := web.Register(r); err != nil {
 		return fmt.Errorf("load frontend: %w", err)

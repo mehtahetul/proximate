@@ -126,6 +126,9 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
 .login { max-width: 400px; margin: 0 auto; padding: 32px 20px 48px; }
 .login .radar { margin: 36px auto 32px; }
 .login form { margin: 26px 0 22px; }
+.google { display: flex; align-items: center; justify-content: center; margin-bottom: 22px; text-decoration: none; }
+.doc h2 { margin: 24px 0 6px; font-size: 17px; }
+.doc p:last-child { margin-top: 28px; }
 
 /* ── Logged in ── */
 

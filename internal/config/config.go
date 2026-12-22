@@ -18,6 +18,10 @@ const minSecretLength = 32
 type Config struct {
 	Port           string
 	TrustedProxies []string // nil means trust nobody
+	// Google sign-in. All empty means it is switched off.
+	GoogleClientID     string
+	GoogleClientSecret string
+	PublicURL          string // where people reach the app, e.g. https://example.com
 }
 
 // Load reads .env if there is one, then checks the settings. In Docker there
@@ -40,11 +44,26 @@ func Load() (Config, error) {
 	if len(os.Getenv("JWT_SECRET")) < minSecretLength {
 		problems = append(problems, fmt.Errorf("JWT_SECRET must be at least %d characters", minSecretLength))
 	}
+	// Half a Google setup would fail only when someone tried to sign in.
+	google := Config{
+		GoogleClientID:     os.Getenv("GOOGLE_CLIENT_ID"),
+		GoogleClientSecret: os.Getenv("GOOGLE_CLIENT_SECRET"),
+		PublicURL:          strings.TrimRight(os.Getenv("PUBLIC_URL"), "/"),
+	}
+	if (google.GoogleClientID == "") != (google.GoogleClientSecret == "") {
+		problems = append(problems, errors.New("set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or neither"))
+	}
+	if google.GoogleClientID != "" && google.PublicURL == "" {
+		problems = append(problems, errors.New("PUBLIC_URL is needed for Google sign-in"))
+	}
+
 	if len(problems) > 0 {
 		return Config{}, fmt.Errorf("bad settings: %w", errors.Join(problems...))
 	}
 
-	cfg := Config{Port: os.Getenv("PORT")}
+	cfg := google
+	cfg.Port = os.Getenv("PORT")
+
 	if cfg.Port == "" {
 		cfg.Port = "8080"
 	}

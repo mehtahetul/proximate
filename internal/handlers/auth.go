@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -54,7 +55,7 @@ func Register(c *gin.Context) {
 	}
 
 	user := models.User{
-		Email:    req.Email,
+		Email:    normalEmail(req.Email),
 		Password: string(hashed),
 	}
 
@@ -88,17 +89,19 @@ func Login(c *gin.Context) {
 		return
 	}
 
+	email := normalEmail(req.Email)
+
 	// Slows password guessing against one account. Counting email and IP
 	// together means a stranger can't lock you out by failing as you.
 	// Hashed so that no email address is stored in Redis.
-	who := sha256.Sum256([]byte(req.Email + "|" + c.ClientIP()))
+	who := sha256.Sum256([]byte(email + "|" + c.ClientIP()))
 	if !ratelimit.Allow(c.Request.Context(), "login_account", hex.EncodeToString(who[:]), loginsPerMinute, time.Minute) {
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many login attempts, wait a minute"})
 		return
 	}
 
 	var user models.User
-	if err := db.DB.Where("email = ?", req.Email).First(&user).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+	if err := db.DB.Where("email = ?", email).First(&user).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		// Don't reveal whether email exists or not — security best practice
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credentials"})
 		return
@@ -113,6 +116,11 @@ func Login(c *gin.Context) {
 	}
 
 	startSession(c, http.StatusOK, user, req.Remember)
+}
+
+// normalEmail makes A@x.com and a@x.com the same account.
+func normalEmail(email string) string {
+	return strings.ToLower(email)
 }
 
 // ── Sessions ─────────────────────────────────────────────────────────────────
@@ -131,14 +139,22 @@ func startSession(c *gin.Context, status int, user models.User, remember bool) {
 		serverError(c, "could not generate token", err)
 		return
 	}
-	refreshToken, err := createRefreshToken(user.ID, lifetime)
-	if err != nil {
+	if err := setSessionCookie(c, user.ID, lifetime); err != nil {
 		serverError(c, "could not generate refresh token", err)
 		return
 	}
-
-	setRefreshCookie(c, refreshToken, lifetime)
 	c.JSON(status, gin.H{"access_token": accessToken, "user": user})
+}
+
+// setSessionCookie creates a refresh token and puts it in the cookie.
+// Password and Google logins both end here.
+func setSessionCookie(c *gin.Context, userID uuid.UUID, lifetime time.Duration) error {
+	token, err := createRefreshToken(userID, lifetime)
+	if err != nil {
+		return err
+	}
+	setRefreshCookie(c, token, lifetime)
+	return nil
 }
 
 // setRefreshCookie stores the token in the browser. A negative lifetime
@@ -150,11 +166,16 @@ func setRefreshCookie(c *gin.Context, token string, lifetime time.Duration) {
 		Path:     "/auth", // not sent with any other request
 		MaxAge:   int(lifetime.Seconds()),
 		HttpOnly: true,
-		// Caddy sets this header. Plain http://localhost has no HTTPS, and
-		// Safari drops Secure cookies there.
-		Secure:   c.GetHeader("X-Forwarded-Proto") == "https",
+		Secure:   overHTTPS(c),
 		SameSite: http.SameSiteStrictMode, // never sent from another site
 	})
+}
+
+// overHTTPS decides whether cookies are marked Secure. Caddy sets this
+// header. Plain http://localhost has no HTTPS, and Safari drops Secure
+// cookies there.
+func overHTTPS(c *gin.Context) bool {
+	return c.GetHeader("X-Forwarded-Proto") == "https"
 }
 
 func generateJWT(userID string) (string, error) {

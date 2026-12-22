@@ -15,6 +15,8 @@ type User struct {
 	Email     string    `json:"email" gorm:"uniqueIndex;not null"`
 	Password  string    `json:"-" gorm:"not null"`
 	IsVisible bool      `json:"is_visible" gorm:"default:true"`
+	// Google's ID for this person; nil until they sign in with Google.
+	GoogleSub *string `json:"-" gorm:"column:google_sub"`
 	// Location is deliberately not a field here: it's a PostGIS GEOGRAPHY
 	// column that is only ever written and read through raw SQL in
 	// repository/user.go, and must never be serialised to clients.

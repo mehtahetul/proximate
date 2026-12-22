@@ -160,9 +160,30 @@ async function start() {
   } catch (error) {
     if (error.status !== 401) sayError(error);
     get("login").hidden = false;
+    showGoogle().catch(sayError);
     return;
   }
   await openApp();
+}
+
+// What the ?login= codes from the Google callback mean.
+const LOGIN_PROBLEMS = {
+  "google-failed": "Google sign-in didn't work. Please try again.",
+  "google-cancelled": "Google sign-in was cancelled.",
+  "google-use-password": "That email already has an account. Log in with your password.",
+  "google-other-account": "That email is linked to a different Google account.",
+};
+
+// showGoogle shows the button if the server has Google sign-in set up, and
+// explains why a sign-in that just came back didn't work.
+async function showGoogle() {
+  const problem = LOGIN_PROBLEMS[new URLSearchParams(location.search).get("login")];
+  if (problem) {
+    sayError(new Error(problem));
+    history.replaceState(null, "", "/"); // a reload shouldn't say it again
+  }
+  const providers = await request("GET", "/auth/providers");
+  get("google").hidden = !providers.google;
 }
 
 async function openApp() {
@@ -203,6 +224,11 @@ get("login-switch").onclick = function () {
   get("login-button").textContent = signingUp ? "Create account" : "Log in";
   get("login-question").textContent = signingUp ? "Already have an account?" : "New here?";
   get("login-switch").textContent = signingUp ? "Log in" : "Create an account";
+};
+
+// Google is a page load, not a fetch, so "keep me logged in" goes in the link.
+get("google").onclick = function () {
+  get("google").href = "/auth/google" + (get("login-form").remember.checked ? "?remember=1" : "");
 };
 
 get("login-form").onsubmit = function (event) {

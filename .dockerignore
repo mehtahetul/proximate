@@ -5,4 +5,4 @@
 *.md
 compose.yaml
 Dockerfile
-deploy
+deployGoogle OAuth Secrets.json

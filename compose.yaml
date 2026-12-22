@@ -33,6 +33,10 @@ services:
       REDIS_PORT: "6379"
       JWT_SECRET: ${JWT_SECRET:?set it in .env}
       TRUSTED_PROXIES: 172.30.0.0/24 # the network at the bottom
+      # Google sign-in. Left empty, the button is simply not shown.
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_healthy }

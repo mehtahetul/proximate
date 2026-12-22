@@ -9,7 +9,8 @@ import (
 	"github.com/mehtahetul/proximate/internal/middleware"
 )
 
-func RegisterRoutes(r *gin.Engine) {
+// RegisterRoutes sets up the API. google is nil when Google sign-in is off.
+func RegisterRoutes(r *gin.Engine, google *handlers.Google) {
 	r.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
@@ -23,6 +24,15 @@ func RegisterRoutes(r *gin.Engine) {
 		auth.POST("/login", middleware.RateLimit("login", 100, time.Minute), handlers.Login)
 		auth.POST("/refresh", middleware.RateLimit("session", 300, time.Minute), handlers.Refresh)
 		auth.POST("/logout", middleware.RateLimit("session", 300, time.Minute), handlers.Logout)
+	}
+
+	// The page asks this to decide whether to show the Google button.
+	r.GET("/auth/providers", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"google": google != nil})
+	})
+	if google != nil {
+		auth.GET("/google", middleware.RateLimit("google", 100, time.Minute), google.Start)
+		auth.GET("/google/callback", middleware.RateLimit("google", 100, time.Minute), google.Callback)
 	}
 
 	// No RequireAuth: browsers can't set headers on a WebSocket, so the
