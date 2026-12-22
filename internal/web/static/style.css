@@ -127,6 +127,15 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
 .login .radar { margin: 36px auto 32px; }
 .login form { margin: 26px 0 22px; }
 .google { display: flex; align-items: center; justify-content: center; margin-bottom: 22px; text-decoration: none; }
+/* Wide screens: introduction and form side by side, so it all fits without scrolling. */
+@media (min-width: 820px) {
+  #login { display: grid; grid-template-columns: repeat(2, minmax(0, 360px)); gap: 72px; align-content: center; align-items: center; max-width: none; justify-content: center; min-height: 100vh; min-height: 100dvh; padding: 24px; }
+  #login .radar { margin: 24px auto; }
+  #login form { margin-top: 0; }
+  #login > div:first-child { text-align: center; }
+  #login .brand { justify-content: center; font-size: 30px; }
+  #login .brand img { width: 40px; }
+}
 .doc h2 { margin: 24px 0 6px; font-size: 17px; }
 .doc p:last-child { margin-top: 28px; }
 

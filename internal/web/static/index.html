@@ -13,19 +13,23 @@
 
 <!-- Logged out -->
 <main id="login" class="login" hidden>
-  <div class="brand"><img src="/icon.svg" alt="">Proximate</div>
-  <div id="login-radar" class="radar"></div>
-  <h1>See who's nearby</h1>
-  <p class="sub">Meet the people working around you. They see roughly how far away you are, never where.</p>
-  <form id="login-form">
-    <label>Email <input name="email" type="email" autocomplete="username" required></label>
-    <label>Password <input name="password" type="password" autocomplete="current-password" minlength="6" maxlength="72" required></label>
-    <label class="tick"><input name="remember" type="checkbox"> Keep me logged in for 30 days</label>
-    <button id="login-button" class="button">Log in</button>
-  </form>
-  <a id="google" class="button quiet google" href="/auth/google" hidden>Continue with Google</a>
-  <p class="sub"><span id="login-question">New here?</span> <button id="login-switch" class="link">Create an account</button></p>
-  <p class="sub"><a href="/privacy.html">Privacy</a></p>
+  <div>
+    <div class="brand"><img src="/icon.svg" alt="">Proximate</div>
+    <div id="login-radar" class="radar"></div>
+    <h1>See who's nearby</h1>
+    <p class="sub">Meet the people working around you. They see roughly how far away you are, never where.</p>
+  </div>
+  <div>
+    <form id="login-form">
+      <label>Email <input name="email" type="email" autocomplete="username" required></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" minlength="6" maxlength="72" required></label>
+      <label class="tick"><input name="remember" type="checkbox"> Keep me logged in for 30 days</label>
+      <button id="login-button" class="button">Log in</button>
+    </form>
+    <a id="google" class="button quiet google" href="/auth/google" hidden>Continue with Google</a>
+    <p class="sub"><span id="login-question">New here?</span> <button id="login-switch" class="link">Create an account</button></p>
+    <p class="sub"><a href="/privacy.html">Privacy</a></p>
+  </div>
 </main>
 
 <!-- Logged in -->
