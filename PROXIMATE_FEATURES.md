@@ -1,9 +1,8 @@
 # Proximate — Feature Status
 
-_Last updated: Day 15 (21 Dec 2026). Live at `https://proximate-hetul.duckdns.org`. Day 15 tested on Hetul's machine._
+Live at `https://proximate-hetul.duckdns.org`
 
-Proximate is a proximity-based professional discovery app built as a deep-learning
-project targeting 14 core backend/system-design concepts. Stack: Go, Gin, GORM,
+Proximate is a proximity-based professional discovery app built around core backend and system-design concepts. Stack: Go, Gin, GORM,
 PostgreSQL + PostGIS, Redis (`go-redis/v9`), JWT (`golang-jwt`), `godotenv`,
 `golang-migrate`, `coder/websocket`. The frontend is plain HTML, CSS and JavaScript, served by
 the Go binary. Deployed on one AWS Lightsail server running Docker
@@ -11,78 +10,77 @@ Compose, behind Caddy (HTTPS).
 
 ---
 
-## ✅ Completed Features (Days 1–15)
+## Features
 
-### 1. Project Scaffold & Environment (Day 1)
-- Go module + Gin server bootstrapped on Mac M1; PostgreSQL and Redis via Homebrew.
-- `GET /health` liveness check. Repo pushed to GitHub.
+### 1. Project Scaffold & Environment
+- Go module + Gin server bootstrapped; PostgreSQL and Redis via Homebrew.
+- `GET /health` liveness check. Source hosted on GitHub.
 
-### 2. Core Schema, PostGIS & Auth Endpoints (Day 2)
+### 2. Core Schema, PostGIS & Auth Endpoints
 - PostGIS enabled; `users` table with UUID primary keys (`gen_random_uuid()`); GORM as ORM.
 - `POST /auth/register`, `POST /auth/login`, passwords hashed with **bcrypt**.
 - Login returns the same `"invalid credentials"` error for unknown email and wrong
   password, so it doesn't leak which one failed.
 
-### 3. JWT Middleware, Location & Nearby Search, Refresh Tokens (Day 3)
+### 3. JWT Middleware, Location & Nearby Search, Refresh Tokens
 - **`RequireAuth`** validates `Authorization: Bearer <token>`, enforces HMAC signing
   (blocks the **`alg:none` attack**), and puts `user_id` on the Gin context.
 - Public (`/auth/*`) vs protected route groups.
 - `PUT /location`, `GET /nearby` via PostGIS `ST_DWithin` + `ST_Distance`.
 - Access token: 15-min HS256 JWT. Refresh token: random 64-char hex (not a JWT),
   stored server-side with 7-day expiry, revocable. `POST /auth/refresh`, `POST /auth/logout`.
-  (Since Day 14 it lives in a cookie and lasts 1 or 30 days.)
+  (It now lives in a cookie and lasts 1 or 30 days.)
 
-### 4. Redis Caching & Rate Limiting (Day 4)
+### 4. Redis Caching & Rate Limiting
 - Cache-aside on `/nearby`: key `nearby:<userID>:<lat>:<lng>:<radius>` (lat/lng rounded
   to 4 dp), 30 s TTL, `X-Cache: HIT/MISS` header.
-- Fixed Window rate limiting via Redis `INCR` + `EXPIRE` (made atomic on Day 11), keyed by user ID or client IP.
-  `/auth/*` 10/min (split up on Day 13), `/location` and `/nearby` 30/min. **Fail-open** if Redis is down.
+- Fixed Window rate limiting via Redis `INCR` + `EXPIRE` (later made atomic), keyed by user ID or client IP.
+  `/auth/*` 10/min (later split per route), `/location` and `/nearby` 30/min. **Fail-open** if Redis is down.
 
-### 5. User Profile API (Day 5)
+### 5. User Profile API
 - Separate `profiles` table, one-to-one with `users` (UNIQUE FK, `ON DELETE CASCADE`):
   auth data and identity data change for different reasons.
 - Strict REST: `POST /profile` create-only (409 if exists), `PUT /profile` partial update
   via pointer fields, `GET /profile/me`, `GET /profile/:id`.
 - `/nearby` uses `INNER JOIN profiles`: no profile → not discoverable.
-- Lesson: GORM infers `LinkedInURL` → `linked_in_url`; hand-written SQL uses
-  `linkedin_url`. Always add explicit `gorm:"column:..."` tags. (Bit us again on Day 9.)
+- Note: GORM infers `LinkedInURL` → `linked_in_url`; hand-written SQL uses
+  `linkedin_url`. Always add explicit `gorm:"column:..."` tags. (The same issue recurred in the connections work.)
 
-### 6. Cursor-Based Pagination on `/nearby` (Day 6)
+### 6. Cursor-Based Pagination on `/nearby`
 - Opaque base64 cursor of `(distance_metres, user_id)`; `user_id` breaks distance ties.
-  (Encrypted since Day 14: base64 can be read by anyone, so this leaked exact distances.)
+  (Now encrypted: base64 can be read by anyone, so this leaked exact distances.)
 - Cache stores the **full unpaginated list**; pages are sliced in Go so every page in a
   30 s window comes from one consistent snapshot.
 - Response: `{ users, count, next_cursor, has_more }`; limit default 20, max 50.
-- Caught a nil-vs-empty bug: `GetNearby` returns `(value, found)` so "zero results" isn't
+- Nil-vs-empty handling: `GetNearby` returns `(value, found)` so "zero results" isn't
   mistaken for a cache miss.
 
-### 7. Location Fuzzing / Privacy Layer (Day 7)
-- Five-tier distance buckets to defeat **trilateration**. Labels since Day 14: Within 100 m /
-  100 to 250 m / 250 to 500 m / 500 m to 1 km / Over 1 km. Buckets alone were not enough;
-  see Day 14.
+### 7. Location Fuzzing / Privacy Layer
+- Five-tier distance buckets to defeat **trilateration**. Labels: Within 100 m /
+  100 to 250 m / 250 to 500 m / 500 m to 1 km / Over 1 km. Buckets alone were not enough; see section 14.
 - Two structs: `models.NearbyUser` (exact distance, used for cache/sort/cursor) and
   `NearbyUserResponse` (bucket only). Bucketing happens only at the response boundary.
 
-### 8. Schema Cleanup & Versioned Migrations (Day 8)
+### 8. Schema Cleanup & Versioned Migrations
 - **golang-migrate** with numbered up/down files (`000001`–`000003`), embedded into the
   binary via `embed.FS` and applied automatically at startup.
 - Replaced separate latitude/longitude columns with one **GIST-indexed
   `location GEOGRAPHY(POINT, 4326)`** column, fixing the schema/code mismatch.
 - `(distance, id)` tiebreak moved into the SQL `ORDER BY`; skills scan fix.
 - `SetTrustedProxies(nil)` so `ClientIP()` can't be spoofed via `X-Forwarded-For`
-  (matters for IP-based rate limiting). Configurable since Day 13.
+  (matters for IP-based rate limiting). Later made configurable.
 - `scripts/seed.sql`: 9 test users covering edge cases (identical location for tiebreak,
   no profile, invisible, far away, no location). Password for all: `password123`.
-  (13 users since Day 14, so the Nearby page has people at every distance.)
+  (Later extended to 13 users, so the Nearby page has people at every distance.)
 
-### 9. Connection State Machine (Day 9)
+### 9. Connection State Machine
 - **Table `connections`** (migration `000004`): one row per *pair*, IDs stored
   smallest-first (`user_low_id < user_high_id` CHECK + UNIQUE pair), so A→B and B→A are
   the same row. Columns: `status`, `actor_id` (who made the last move),
   `declined_by`/`declined_at`, `version`.
 - **States:** `PENDING`, `ACCEPTED`, `DECLINED`, `CANCELLED`, `REMOVED`, `BLOCKED`.
 - **Rules live in a pure package** (`internal/connection`, `Next(state, actor, action, now)`)
-  with no DB/HTTP code, covered by **table-driven unit tests** (first tests in the project).
+  with no DB/HTTP code, covered by **table-driven unit tests** (the first tests in the project).
 - **Product decisions:**
   - **Silent decline:** the sender keeps seeing `pending_outgoing`; the decliner sees nothing.
   - **3-day cooldown** after a decline. It survives cancel + re-send: inside the cooldown a
@@ -100,16 +98,16 @@ Compose, behind Caddy (HTTPS).
 - **Cache invalidation:** every transition deletes both users' `/nearby` cache entries using
   Redis `SCAN` (not `KEYS`, which blocks Redis).
 - `/nearby` query now uses named parameters, `LEFT JOIN connections` with `LEAST/GREATEST`,
-  excludes blocked pairs, and returns `is_connected` (replaced by `connection_status` on Day 14).
+  excludes blocked pairs, and returns `is_connected` (later replaced by `connection_status`).
 - **Bug found and fixed:** `NearbyUser.LinkedInURL` was missing its
-  `gorm:"column:linkedin_url"` tag since Day 5, so `/nearby` never actually returned LinkedIn URLs.
+  `gorm:"column:linkedin_url"` tag since the profile API was added, so `/nearby` never actually returned LinkedIn URLs.
 - **Gotcha:** GORM named params end only at space/comma/bracket/newline, so `@me::uuid`
   breaks — use `CAST(@me AS uuid)`.
 
-### 10. Real-Time 1:1 Chat over WebSockets (Day 10)
+### 10. Real-Time 1:1 Chat over WebSockets
 - **Table `messages`** (migration `000005`), linked to the pair's existing `connections`
   row, so there is no separate conversations table. `id` is an increasing `BIGINT`:
-  display order now, pagination cursor on Day 11.
+  display order now, later the pagination cursor.
 - **Socket auth:** `GET /ws`, then the access token as the **first message** within 10 s.
   Browsers can't set headers on a WebSocket, and a token in the URL would land in logs.
   Token checks live in `internal/auth`, shared with `RequireAuth`.
@@ -136,9 +134,9 @@ Compose, behind Caddy (HTTPS).
   tests; the hub is tested with `-race`.
 - `go run ./scripts/chat hetul123 bob123`: terminal chat client for testing seeded users.
 - **Limitation:** the hub is per process, so this works on one server only. Several servers
-  would need Redis pub/sub (cut from scope; interview answer).
+  would need Redis pub/sub (outside the current scope).
 
-### 11. Chat History, Read Receipts, Chat List & Message Limits (Day 11)
+### 11. Chat History, Read Receipts, Chat List & Message Limits
 - **History:** `GET /chats/:userId/messages?cursor=`, newest first, 30 per page. The cursor
   is just the message ID: IDs are unique and increasing, so there is no tiebreak and new
   messages can't shift older pages. One extra row is fetched to work out `has_more`.
@@ -156,14 +154,14 @@ Compose, behind Caddy (HTTPS).
   0 unread. Uses `LATERAL` joins to get each chat's last message from the index.
 - **Message limits:** 60 sends/min and 120 read updates/min per user, across all devices.
   Counting lives in `internal/ratelimit`, shared by the HTTP middleware and the socket.
-- **Bug found and fixed:** since Day 4 the limiter ran `INCR` and `EXPIRE` separately. A
+- **Bug found and fixed:** the original limiter ran `INCR` and `EXPIRE` separately. A
   crash between them would leave a counter that never reset, locking that person out.
   Both now run in one Redis transaction, with `EXPIRE NX`.
 - **Product decisions:** read receipts are visible and live, with no off switch. Removed
   people stay in the chat list.
 - Test client gained `/read`, `/chats`, `/history` and `/history <cursor>`.
 
-### 12. Cleanup Worker, Structured Logs, Visibility & Graceful Shutdown (Day 12)
+### 12. Cleanup Worker, Structured Logs, Visibility & Graceful Shutdown
 - **24-hour location rule** (migration `000007`): new `users.location_updated_at`. `/nearby`
   ignores anyone whose last `PUT /location` is over 24 hours old. A CHECK constraint keeps
   `location` and its time both set or both empty, so no location can escape expiry.
@@ -190,7 +188,7 @@ Compose, behind Caddy (HTTPS).
 - **Testing note:** seeded locations also expire, so re-run `scripts/seed.sql` before testing
   `/nearby` on a later day.
 
-### 13. Docker, HTTPS & Cloud Deployment (Day 13)
+### 13. Docker, HTTPS & Cloud Deployment
 - **Checked settings** (`internal/config`): `.env` is now optional, since containers get their
   settings from the environment. All missing settings are reported at once. New optional
   settings: `PORT`, `TRUSTED_PROXIES`, `DB_SSLMODE`.
@@ -224,7 +222,7 @@ Compose, behind Caddy (HTTPS).
 - **Never on the server:** `scripts/seed.sql` (deletes every user and adds public passwords) or
   `docker compose down -v` (deletes the database).
 
-### 14. Frontend, Cookie Login & Exact-Distance Leaks Closed (Day 14)
+### 14. Frontend, Cookie Login & Exact-Distance Leaks Closed
 - **Frontend** (`internal/web/static`): log in, sign up, edit profile, the visibility switch,
   Nearby with a distance radar, and connect / cancel / accept / decline. Light and dark themes.
   - Plain HTML, CSS and one JavaScript file. No framework, no build step.
@@ -233,7 +231,7 @@ Compose, behind Caddy (HTTPS).
   - Strict Content-Security-Policy: no inline scripts or styles, nothing from other sites. User
     text is always added as text, never as HTML, so a name can't run code.
   - Files are sent with an ETag and `no-cache`, so a new version shows up on the next load.
-- **Exact-distance leaks found and fixed.** Day 7's buckets could be bypassed in two ways:
+- **Exact-distance leaks found and fixed.** The distance buckets could be bypassed in two ways:
   - The paging cursor was plain base64, so anyone could decode it and read a distance to the
     centimetre. It is now encrypted (AES-256-GCM) and only works for the search it came from.
   - Any radius was accepted, so trying 61 m and then 62 m gave a person's distance to the metre.
@@ -247,12 +245,11 @@ Compose, behind Caddy (HTTPS).
   - "Remember me" ticked: 30 days. Not ticked: 1 day. Both count from login.
   - `/auth/*` refuses requests sent by other websites (403), using Go's built-in
     `http.CrossOriginProtection`.
-- **`connection_status` in `/nearby`** replaces `is_connected`. It uses the same viewer rules as
-  Day 9, so a declined request still looks pending to the sender.
+- **`connection_status` in `/nearby`** replaces `is_connected`. It uses the same viewer rules as the connection state machine, so a declined request still looks pending to the sender.
 - **Profile rules** live in a pure package (`internal/profile`) with table-driven tests: name
   (100 characters), headline (150) and company or college (150) are required; bio up to 500
   characters; up to 10 skills of 30 characters; LinkedIn only as an `https://` linkedin.com link.
-- **Bugs found and fixed** (all from before Day 14): a name over 100 characters returned a 500, an
+- **Bugs found and fixed** (all pre-existing): a name over 100 characters returned a 500, an
   edit could blank the name, and a `javascript:` address could be saved as a LinkedIn link.
 - **Product decisions:** location is read only when someone taps Nearby or "Look around". Coloured
   initials instead of photos. White base, with colours that mean distance.
@@ -261,7 +258,7 @@ Compose, behind Caddy (HTTPS).
 - **Testing locally:** the seeded users are in central Bangalore. In Chrome DevTools → Sensors, set
   the location to 12.9716, 77.5946.
 
-### 15. Frontend: People, Chat, Blocking & Live Connection Events (Day 15)
+### 15. Frontend: People, Chat, Blocking & Live Connection Events
 - **Live connection events** over `/ws`: `{type:"connection", with, status}`. A person's devices are
   told only when *their own* view of the relationship changes, and never when someone blocks or
   unblocks them. The rule is a pure function, `connection.Notice`, with 12 table-driven tests.
@@ -301,9 +298,28 @@ Compose, behind Caddy (HTTPS).
 - **Testing:** two windows (normal + Incognito) give two logged-in users; the terminal client
   (`go run ./scripts/chat <me> <other>`) prints every live event it receives.
 
+### 16. Google Sign-In & Privacy Page
+- **OAuth 2.0 authorization code flow** with a `state` check and **PKCE**. Scopes are only
+  `openid` and `email`. The flow cookie is one-use, `HttpOnly`, `SameSite=Lax` (a `Strict`
+  cookie would not come back from Google's redirect), and lasts 10 minutes.
+- The ID token comes straight from Google over HTTPS; issuer, audience, expiry and
+  `email_verified` are checked.
+- **Account rules** live in a pure package (`internal/google`) with table-driven tests: a known
+  Google ID logs in; a new email creates an account; an existing password account is linked only
+  for Gmail or Workspace addresses, removing the old password and its sessions; otherwise the
+  person is told to use their password, or that the email belongs to another Google account.
+- Migration `000008`: emails are stored in lowercase (CHECK constraint) and `users.google_sub`
+  is unique.
+- Google logins follow the "Keep me logged in for 30 days" box. Email and password login stays.
+- With no Google settings, the button is not shown. A privacy page was added.
+
+### 17. Documentation
+- README with live link, screenshots, a Mermaid architecture diagram, design decisions and
+  trade-offs, local setup and known limitations.
+
 ---
 
-## 📋 Full Current API Surface
+## API Reference
 
 | Method | Path | Auth | Rate Limit | Notes |
 |---|---|---|---|---|
@@ -313,6 +329,9 @@ Compose, behind Caddy (HTTPS).
 | POST | `/auth/login` | No | 10/min (email + IP) and 100/min (IP) | Same as register |
 | POST | `/auth/refresh` | Login cookie | 300/min (IP, shared with logout) | New access token |
 | POST | `/auth/logout` | Login cookie | 300/min (IP, shared with refresh) | Ends the session and clears the cookie |
+| GET | `/auth/providers` | No | — | Says whether Google sign-in is on |
+| GET | `/auth/google` | No | 100/min (IP, shared with callback) | Redirects to Google |
+| GET | `/auth/google/callback` | Flow cookie | 100/min (IP, shared with start) | Signs in and redirects to the app |
 | PUT | `/location` | Yes | 30/min | Updates location, rounded to about 110 m |
 | GET | `/nearby` | Yes | 30/min | `radius` is 500, 1000 (default) or 5000. Paginated, cached, bucketed; hides blocked and locations over 24 h old; 403 if you are hidden; `connection_status`; LinkedIn for connections only |
 | GET | `/visibility` | Yes | — | `{visible}` |
@@ -336,53 +355,50 @@ Compose, behind Caddy (HTTPS).
 
 ---
 
-## 🧠 Concept Coverage
+## Concept Coverage
 
-- ✅ Geospatial systems · ✅ JWT auth · ✅ Redis caching · ✅ Rate limiting
-- ✅ Normalized DB design · ✅ Cursor-based pagination · ✅ Privacy by design (Day 7; finished on Day 14)
-- ✅ **Connection state machine** (Day 9; plus optimistic locking and cache invalidation)
-- ✅ **WebSocket real-time** (Day 10; plus idempotent sends and row locking; live connection events and a reconnecting browser client on Day 15)
-- ✅ **Async background jobs** (Day 12) · ✅ **Observability basics** (Day 12)
-- ✅ **Containerized cloud deployment** (Day 13; plus HTTPS and trusted proxies)
+- Geospatial systems · JWT auth · Redis caching · Rate limiting
+- Normalized DB design · Cursor-based pagination · Privacy by design
+- **Connection state machine** (plus optimistic locking and cache invalidation)
+- **WebSocket real-time** (plus idempotent sends and row locking; live connection events and a reconnecting browser client)
+- **Async background jobs** · **Observability basics**
+- **Containerized cloud deployment** (plus HTTPS and trusted proxies)
 
 ---
 
-## 🚧 Remaining Plan (agreed 14 Dec 2026: 2–2.5 h/day, finish within 10 days)
+## Delivery Milestones
 
-| Day | Work | Status |
+| # | Work | Status |
 |---|---|---|
-| 9 | Connection state machine + blocking + LinkedIn gating | ✅ Done |
-| 10 | WebSocket hub, authenticated socket, saving and sending 1:1 messages (connections only, text only) | ✅ Done |
-| 11 | Chat history pagination, live read receipts, chat list with unread counts, message rate limit | ✅ Done |
-| 12 | Cleanup worker, 24-hour location rule, structured logs, request IDs, visibility switch, graceful shutdown | ✅ Done |
-| 13 | Docker Compose, checked settings, new login limits, AWS Lightsail, domain and HTTPS | ✅ Done |
-| 14 | Frontend: login, sign-up, profile, Nearby; cookie login; exact-distance leaks closed | ✅ Done |
-| 15 | Frontend: People, chat, blocking; live connection events | ✅ Done |
-| 16 | Google OAuth | Next |
-| 17 | README, architecture diagram, updated resume bullets | — |
+| 1 | Connection state machine + blocking + LinkedIn gating | Done |
+| 2 | WebSocket hub, authenticated socket, saving and sending 1:1 messages (connections only, text only) | Done |
+| 3 | Chat history pagination, live read receipts, chat list with unread counts, message rate limit | Done |
+| 4 | Cleanup worker, 24-hour location rule, structured logs, request IDs, visibility switch, graceful shutdown | Done |
+| 5 | Docker Compose, checked settings, new login limits, AWS Lightsail, domain and HTTPS | Done |
+| 6 | Frontend: login, sign-up, profile, Nearby; cookie login; exact-distance leaks closed | Done |
+| 7 | Frontend: People, chat, blocking; live connection events | Done |
+| 8 | Google OAuth | Done |
+| 9 | README and architecture diagram | Done |
 
-**Cut (14 Dec 2026):** email verification, S3 photo uploads, Prometheus/Grafana, typing
+**Out of scope:** email verification, S3 photo uploads, Prometheus/Grafana, typing
 indicators, online/offline presence, group chat, multi-server chat via Redis pub/sub
-(to be explained in interviews as the scaling answer, not built).
+(the scaling path, not built).
 
-**Kept:** Google OAuth (Day 16).
-
-**Hosting decision (18 Dec 2026, replaces Azure):** AWS Lightsail on the AWS free plan. $12/month,
+**Hosting decision:** AWS Lightsail on the AWS free plan. $12/month,
 about $72 of the $100 credit over six months. Lightsail over EC2 for its flat price on a
 single server. Everything runs in Docker Compose, so it can move to another host.
 
-**⚠️ Deadline:** the AWS free plan ends around **18 June 2027**. AWS then closes the account and
+**Deadline:** the AWS free plan ends around **18 June 2027**. AWS then closes the account and
 the app goes offline. By 1 June, upgrade to the paid plan or move to another host.
 
 **Not done yet:** there are no database backups. Add them before real users join.
 
 **Known, not fixed:** login answers faster for an unknown email than for a wrong password
-(no bcrypt check), so timing can reveal whether an email is registered. Emails are
-case-sensitive, so `A@x.com` and `a@x.com` are two accounts; settle this before Google login.
+(no bcrypt check), so timing can reveal whether an email is registered.
 
 ---
 
-## 🛠️ Key Engineering Principles Established
+## Key Engineering Principles
 
 1. **Struct separation over field tags** when cached/internal data and API data diverge.
 2. **Cache the full result set, paginate in application code** for live ordered lists.
@@ -392,7 +408,7 @@ case-sensitive, so `A@x.com` and `a@x.com` are two accounts; settle this before 
 5. **No hot-reload in Go** — restart after every change.
 6. **Fail-open on Redis downtime** (stricter production choice: fail closed on auth limits).
 7. **Privacy decisions at the response boundary only** (distance buckets, LinkedIn gating). One
-   exception since Day 14: locations are rounded before they are saved.
+   exception: locations are rounded before they are saved.
 8. **Keep business rules pure** (no DB/HTTP) so they can be unit-tested in isolation.
 9. **Optimistic locking with a version column** for state transitions that can race.
 10. **Uniform 404s for blocked and non-existent users**, so privacy features can't be probed.
